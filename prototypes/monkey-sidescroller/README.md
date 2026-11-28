@@ -103,6 +103,28 @@ more rows as the cast grows. When cells get too short for a whole body it
 switches to clipped head-and-shoulders portraits rather than overflowing, so
 it stays correct in portrait at nine characters and beyond.
 
+## Answer gates
+
+From level 2, each level contains one kindergarten answer gate: a vine gate
+blocks the path, three totems stand in front of it labelled with answers, and
+a sign overhead asks the question. Jump onto the correct totem and the gate
+opens for +5 bananas.
+
+Design constraints it was built to:
+
+- **Uses only the existing verbs.** Jumping already exists, so nothing new to
+  learn. Left/right branching does not work in a side-scroller, which is why
+  the answers are things you jump *on* rather than doors you walk *through*.
+- **Cannot punish or soft-lock.** A wrong totem wobbles and buzzes; no heart
+  is lost, no progress is reset, and you may try all three. Totems have no
+  side collision, so you can walk straight past and come back.
+- **Fast.** Two to four seconds, not a quiz screen.
+
+Question types, drawn from `makeQuestion()`: counting drawn bananas, addition
+within 6, letter spotting, missing middle letter (`C_T`), rhyming, and initial
+sounds. Level 2 is restricted to counting and letter spotting; later levels
+draw from the full set.
+
 ## Level-generation invariants
 
 The generator is constrained by the jump arc so it cannot produce an unfair

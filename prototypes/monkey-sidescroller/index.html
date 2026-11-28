@@ -1392,6 +1392,7 @@ function levelCfg(n) {
     obstacles: n >= 2,
     obstacleChance: Math.min(0.18 + (n - 2) * 0.22, 0.92),
     gauntlets: n >= 4,
+    quiz: n >= 2,
     floats: n >= 2,
     ladders: n >= 3,
     maxGap: Math.min(26 + n * 3, 46),
@@ -1400,8 +1401,86 @@ function levelCfg(n) {
 }
 let cfg = levelCfg(1);
 let camX = 0, shake = 0, flashT = 0;
-let platforms = [], obstacles = [], coins = [], particles = [], floaters = [], ladders = [];
-let genX = 0, lastGroundY = 0, lastLadderX = -9999, prunedX = -99999, levelMinX = -60;
+let platforms = [], obstacles = [], coins = [], particles = [], floaters = [], ladders = [], quizzes = [];
+
+/* ---- kindergarten answer gates ----
+   A vine gate blocks the path. Three totems stand in front of it, each
+   labelled with an answer; a sign overhead asks the question. Jump onto the
+   right totem and the gate opens. Wrong totems wobble and buzz — no damage,
+   no death, retry as many times as you like. Jumping is already the core
+   verb, so this needs no new controls and cannot soft-lock a five year old. */
+const RHYMES = [
+  { w: 'CAT', ok: 'HAT', no: ['SUN', 'DOG', 'BUS'] },
+  { w: 'DOG', ok: 'LOG', no: ['CAT', 'SUN', 'PIG'] },
+  { w: 'SUN', ok: 'FUN', no: ['CAT', 'DOG', 'BED'] },
+  { w: 'BUG', ok: 'RUG', no: ['CAT', 'SUN', 'HAT'] }
+];
+const MISSING = [
+  { show: 'C_T', ok: 'A', no: ['O', 'E', 'I'] },
+  { show: 'D_G', ok: 'O', no: ['A', 'E', 'U'] },
+  { show: 'S_N', ok: 'U', no: ['A', 'O', 'E'] },
+  { show: 'P_G', ok: 'I', no: ['A', 'O', 'U'] }
+];
+const FIRSTS = [
+  { w: 'SUN', ok: 'S', no: ['M', 'T', 'B'] },
+  { w: 'BALL', ok: 'B', no: ['D', 'P', 'K'] },
+  { w: 'MOON', ok: 'M', no: ['N', 'W', 'S'] },
+  { w: 'TREE', ok: 'T', no: ['F', 'L', 'R'] }
+];
+const LETTERS = [
+  { ok: 'B', no: ['D', 'P'] }, { ok: 'M', no: ['W', 'N'] },
+  { ok: 'S', no: ['Z', 'C'] }, { ok: 'A', no: ['V', 'R'] }
+];
+
+const pick = arr => arr[Math.floor(Math.random() * arr.length)];
+function shuffle(a) {
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    const t = a[i]; a[i] = a[j]; a[j] = t;
+  }
+  return a;
+}
+
+function makeQuestion(lv) {
+  // level 2 stays on counting and letter spotting; later levels add the rest
+  const types = lv < 3 ? ['count', 'letter'] : ['count', 'add', 'letter', 'missing', 'rhyme', 'first'];
+  const type = pick(types);
+
+  if (type === 'count') {
+    const n = 1 + Math.floor(Math.random() * 5);
+    const opts = new Set([String(n)]);
+    while (opts.size < 3) {
+      const d = n + (Math.random() < 0.5 ? -1 : 1) * (1 + Math.floor(Math.random() * 2));
+      if (d >= 1 && d <= 7) opts.add(String(d));
+    }
+    return { prompt: 'HOW MANY?', bananas: n, ok: String(n), opts: shuffle([...opts]) };
+  }
+  if (type === 'add') {
+    const a = 1 + Math.floor(Math.random() * 3), b = 1 + Math.floor(Math.random() * 3);
+    const s = a + b;
+    const opts = new Set([String(s)]);
+    while (opts.size < 3) {
+      const d = s + (Math.random() < 0.5 ? -1 : 1) * (1 + Math.floor(Math.random() * 2));
+      if (d >= 1 && d <= 9) opts.add(String(d));
+    }
+    return { prompt: a + ' + ' + b + ' = ?', ok: String(s), opts: shuffle([...opts]) };
+  }
+  if (type === 'letter') {
+    const q = pick(LETTERS);
+    return { prompt: 'FIND THE ' + q.ok, ok: q.ok, opts: shuffle([q.ok, ...q.no]) };
+  }
+  if (type === 'missing') {
+    const q = pick(MISSING);
+    return { prompt: q.show, sub: 'MISSING LETTER', ok: q.ok, opts: shuffle([q.ok, q.no[0], q.no[1]]) };
+  }
+  if (type === 'rhyme') {
+    const q = pick(RHYMES);
+    return { prompt: 'RHYMES WITH ' + q.w, ok: q.ok, opts: shuffle([q.ok, q.no[0], q.no[1]]) };
+  }
+  const q = pick(FIRSTS);
+  return { prompt: q.w + ' STARTS WITH', ok: q.ok, opts: shuffle([q.ok, q.no[0], q.no[1]]) };
+}
+let genX = 0, lastGroundY = 0, lastLadderX = -9999, lastQuizX = -9999, prunedX = -99999, levelMinX = -60;
 const CLIMB_SPD = 56;      // forward (hold) climb speed, px/s
 const LADDER_RISE = 48;    // taller than the 42px jump apex, so the ladder is the way up
 let best = 0;
@@ -1548,12 +1627,40 @@ function placeGoal() {
   levelGenDone = true;
 }
 
+function genQuizSection(y) {
+  const w = 250;
+  addPlatform(genX, y, w);
+  const q = makeQuestion(level);
+  const quiz = {
+    x: genX, y: y, gateX: genX + 206, q: q,
+    solved: false, wrongIdx: -1, wrongT: 0, openT: 0
+  };
+  quizzes.push(quiz);
+  // three low, wide totems — easy to land on from a standstill or a walk-up
+  for (let i = 0; i < 3; i++) {
+    const t = addPlatform(genX + 52 + i * 48, y - 14, 22);
+    t.kind = 'totem';
+    t.noWall = true;        // walk straight past them; only landing on top answers
+    t.quiz = quiz;
+    t.ansIdx = i;
+  }
+  genX += w;
+  lastGroundY = y;
+  lastQuizX = genX;
+}
+
 function genChunk() {
   if (levelGenDone) return;
   if (genX >= cfg.length) { placeGoal(); return; }
 
   const d = difficulty();
   const warm = genX < 420;
+
+  // One answer gate per level, after the warm-up and clear of the goal run-in
+  if (cfg.quiz && !warm && lastQuizX < 0 && genX > 500 && genX < cfg.length - 650) {
+    genQuizSection(lastGroundY);
+    return;
+  }
 
   // Ladders are a treat, not a staple: level 3+, deep in, well spaced, and only
   // from a low enough deck that the high route stays clear of the HUD.
@@ -1639,12 +1746,13 @@ function ensureLevel() {
   if (coins.length > 160) coins = coins.filter(c => c.x > cut);
   if (floaters.length > 40) floaters = floaters.filter(f => f.x > cut);
   if (ladders.length > 8) ladders = ladders.filter(l => l.x > cut || l === player.ladder);
+  if (quizzes.length > 4) quizzes = quizzes.filter(q => q.x > cut);
 }
 
 function resetGame(keepBananas) {
-  platforms = []; obstacles = []; coins = []; particles = []; floaters = []; ladders = [];
+  platforms = []; obstacles = []; coins = []; particles = []; floaters = []; ladders = []; quizzes = [];
   camX = 0; genX = 0; lastGroundY = 140; shake = 0; flashT = 0;
-  lastObstacleX = -9999; lastLadderX = -9999;
+  lastObstacleX = -9999; lastLadderX = -9999; lastQuizX = -9999;
   goal = null; levelGenDone = false; prunedX = -99999; levelMinX = -56;
   cfg = levelCfg(level);
   addPlatform(-80, 140, 260);     // generous safe start
@@ -1711,6 +1819,7 @@ function moveAndCollide(dt) {
   // ---- X: ledge/pillar walls ----
   player.x += player.vx * dt;
   for (const p of platforms) {
+    if (p.noWall) continue;                        // totems: walk straight through
     if (player.y <= p.y + 2) continue;             // at or above the surface: not a wall
     if (player.y - PLAYER_H > p.y + 80) continue;  // well below it: ignore
     if (player.x + halfW <= p.x || player.x - halfW >= p.x + p.w) continue;
@@ -1741,8 +1850,18 @@ function moveAndCollide(dt) {
             }
           }
           player.onGround = true;
+          if (p.quiz) answerQuiz(p.quiz, p.ansIdx);
         }
       }
+    }
+  }
+
+  // an unsolved answer gate is a soft wall: you bump it, you never die on it
+  for (const q of quizzes) {
+    if (q.solved) continue;
+    if (player.x + halfW > q.gateX) {
+      player.x = q.gateX - halfW;
+      if (player.vx > 0) player.vx = 0;
     }
   }
   // (no head-bonk pass: every platform is a solid pillar, so it has no underside)
@@ -1783,6 +1902,30 @@ function scoreValue() { return player.bananas * 10 + Math.floor((totalDist + pla
 
 function puff(x, y, c) {
   particles.push({ x, y, vx: (Math.random() - 0.5) * 50, vy: -Math.random() * 60 - 10, life: 0.4 + Math.random() * 0.4, c, s: 1 + Math.round(Math.random()) });
+}
+
+// Right: gate opens, bananas, fanfare. Wrong: a wobble and a buzz, nothing else.
+// Deliberately no hearts lost and no progress reset — a five year old should be
+// able to try all three without being punished for guessing.
+function answerQuiz(q, idx) {
+  if (q.solved) return;
+  if (q.q.opts[idx] === q.q.ok) {
+    q.solved = true;
+    q.openT = 1;
+    player.bananas += 5;
+    AU.sfxWin();
+    for (let i = 0; i < 24; i++) {
+      puff(q.gateX - 10 + Math.random() * 20, q.y - 20 - Math.random() * 30,
+        i % 2 ? P.banana : '#fff6c4');
+    }
+  } else if (q.wrongIdx !== idx || q.wrongT <= 0) {
+    q.wrongIdx = idx;
+    q.wrongT = 0.6;
+    AU.blip(180, 0.18, 'square', 0.22);
+    for (let i = 0; i < 5; i++) {
+      puff(q.x + 63 + idx * 48, q.y - 18, '#e8956b');
+    }
+  }
 }
 
 function exitLadder(L, end) {
@@ -2025,6 +2168,7 @@ function update(dt) {
   if (player.buffer > 0) player.buffer -= dt;
   if (player.ladderCD > 0) player.ladderCD -= dt;
   if (player.ladderHintT > 0) player.ladderHintT -= dt;
+  for (const q of quizzes) if (q.wrongT > 0) q.wrongT -= dt;
 
   if (player.onLadder) {
     if (player.buffer > 0) {                  // tap left to leap off the ladder
@@ -2175,6 +2319,7 @@ function drawSky() {
 
 function drawGround() {
   for (const p of platforms) {
+    if (p.kind === 'totem') continue;              // drawn with its quiz
     const sx = Math.round(p.x - camX);
     if (sx > VW || sx + p.w < 0) continue;
     const h = Math.min(VH - p.y + 8, 120);
@@ -2263,6 +2408,77 @@ function drawGoal() {
     rect(bx + 1, by, 2, 1, P.banana);
   }
   rect(sx - 1, top + 4, 2, 9, '#6b4a2e');
+}
+
+function drawQuizzes() {
+  for (const q of quizzes) {
+    const sx = Math.round(q.x - camX);
+    if (sx > VW + 60 || sx + 260 < 0) continue;
+    const gy = q.y;
+
+    // ---- question sign ----
+    const cxq = sx + 103, top = gy - 62;
+    const label = q.q.prompt;
+    const wq = Math.max(70, textWidth(label, 1) + 14);
+    rect(cxq - wq / 2, top, wq, q.q.bananas ? 22 : (q.q.sub ? 20 : 14), '#3a2a1c');
+    rect(cxq - wq / 2 + 1, top + 1, wq - 2, (q.q.bananas ? 22 : (q.q.sub ? 20 : 14)) - 2, '#6b4a2e');
+    rect(cxq - wq / 2 + 1, top + 1, wq - 2, 1, '#8a6239');
+    drawTextCentered(label, cxq, top + 4, 1, '#fff6c4', '#2a1a10');
+    if (q.q.sub) drawTextCentered(q.q.sub, cxq, top + 12, 1, '#d8c9a4', '#2a1a10');
+    if (q.q.bananas) {                      // draw the things to be counted
+      const n = q.q.bananas, x0 = cxq - (n * 7) / 2 + 3;
+      for (let i = 0; i < n; i++) {
+        const bxp = Math.round(x0 + i * 7), byp = top + 15;
+        rect(bxp - 1, byp - 3, 3, 1, P.banana);
+        rect(bxp - 2, byp - 2, 2, 2, P.banana);
+        rect(bxp - 2, byp, 2, 1, P.bananaDark);
+        rect(bxp, byp + 1, 3, 1, P.bananaDark);
+        rect(bxp + 1, byp, 2, 1, P.banana);
+      }
+    }
+    // post
+    rect(cxq - 1, top + (q.q.bananas ? 22 : (q.q.sub ? 20 : 14)), 2, 10, '#4a3220');
+
+    // ---- answer totems ----
+    for (let i = 0; i < 3; i++) {
+      const tx = sx + 52 + i * 48, ty = gy - 14;
+      const wrong = q.wrongIdx === i && q.wrongT > 0;
+      const shakeX = wrong ? Math.round(Math.sin(q.wrongT * 50) * 2) : 0;
+      const right = q.solved && q.q.opts[i] === q.q.ok;
+      rect(tx + shakeX, ty, 22, 18, P.stumpDark);
+      rect(tx + 1 + shakeX, ty + 1, 20, 16, wrong ? '#8a5040' : (right ? '#3f8f54' : P.stump));
+      rect(tx + 1 + shakeX, ty + 1, 20, 1, wrong ? '#b06a52' : (right ? '#5fae79' : P.stumpTop));
+      drawTextCentered(q.q.opts[i], tx + 11 + shakeX, ty + 6, 1,
+        right ? '#ffffff' : '#fff6c4', '#2a1a10');
+    }
+
+    // ---- vine gate ----
+    if (q.openT > 0) q.openT = Math.max(0, q.openT - 0.02);
+    if (!q.solved || q.openT > 0) {
+      const lift = q.solved ? Math.round((1 - q.openT) * 58) : 0;
+      // A woven thicket, deliberately unlike the tan rope ladders: wider, with
+      // crossing strands and leaves rather than evenly spaced rungs.
+      const gx = Math.round(q.gateX - camX);
+      const top = gy - 58 - lift;
+      for (const sxo of [-11, -4, 4, 11]) {
+        rect(gx + sxo - 1, top, 3, 58, '#2a4a24');
+        rect(gx + sxo, top, 1, 58, '#4f7a3a');
+      }
+      for (let r = 0; r < 5; r++) {
+        const ry = top + 5 + r * 12;
+        for (let i = 0; i < 24; i++) {        // two crossing diagonals
+          rect(gx - 12 + i, ry + Math.round(i * 0.35), 1, 2, '#3f6b30');
+          rect(gx - 12 + i, ry + 8 - Math.round(i * 0.35), 1, 2, '#5f9448');
+        }
+        ell(gx - 8, ry + 4, 3, 2.2, '#7fc464');
+        ell(gx + 7, ry + 7, 2.6, 2, '#6cb055');
+        ell(gx + 1, ry + 2, 2.2, 1.7, '#8fd673');
+      }
+      rect(gx - 13, top - 4, 27, 5, '#3a2a1c');   // lintel
+      rect(gx - 13, top - 4, 27, 2, '#6b4a2e');
+      ell(gx, top - 5, 4, 2.6, '#7fc464');
+    }
+  }
 }
 
 function drawObstacles() {
@@ -2682,6 +2898,7 @@ function render() {
   drawFloaters();
   drawGround();
   drawLadders();
+  drawQuizzes();
   drawGoal();
   drawObstacles();
   drawCoins();
@@ -2747,6 +2964,8 @@ globalThis.MJD = {
   get player() { return player; },
   get input() { return input; },
   get ladders() { return ladders; },
+  get quizzes() { return quizzes; },
+  answerQuiz,
   get platforms() { return platforms; },
   get obstacles() { return obstacles; },
   get camX() { return camX; },
