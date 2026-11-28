@@ -156,6 +156,29 @@ spotting, letter sounds ("what sound does T make?"), and initial sounds
 ("what does *sun* start with?"). Level 2 is restricted to counting and letter
 spotting; later levels draw from the full set.
 
+## Saved state
+
+Everything lives in `localStorage` under `mjd_*` keys, split into two kinds:
+
+| Progress (cleared by RESET) | Preferences (kept) |
+|---|---|
+| `mjd_unlocked` — unlocked characters | `mjd_theme` — auto / day / night |
+| `mjd_char` — chosen character | `mjd_controls` — pad / tap |
+| `mjd_best` — best score | `mjd_voice` — voice on / off |
+| `mjd_bestlevel` — furthest level | `mjd_mute` — music muted |
+
+The level you are *on* is never saved; every session starts at level 1 and
+the roster is what carries over.
+
+A `RESET` button on the title screen clears the progress column only. It
+needs two taps — the first arms it and the label changes to `SURE?`, which
+expires after three seconds — because the intended player will find that
+button.
+
+Note that a home-screen web app on iOS has its own storage, separate from
+the same page open in Safari. Progress made in one does not appear in the
+other.
+
 ## Level-generation invariants
 
 The generator is constrained by the jump arc so it cannot produce an unfair

@@ -2235,7 +2235,8 @@ function respawn() {
 }
 
 /* ---------------- input ---------------- */
-const MUTE_BTN = () => ({ x: VW / 2 - 11, y: 4, w: 22, h: 16 });
+// on the title screen the speaker joins the settings row; in play it centres
+const MUTE_BTN = () => (state === 'title' ? titleBar().mute : { x: VW / 2 - 11, y: 4, w: 22, h: 16 });
 
 function inMute(x, y) {
   if (state === 'select') return false;   // not drawn there, so not tappable
@@ -2245,20 +2246,64 @@ function inMute(x, y) {
 
 // Only live on the title screen — during play this corner holds the hearts,
 // and the driver asked to set the time of day before starting.
-const THEME_BTN = () => ({ x: 5, y: 4, w: 46, h: 16 });
+/* The title bar grew to five controls. Laid out from the viewport rather than
+   hard-coded, because fixed offsets already had VOICE overlapping the speaker
+   icon at portrait widths. 4*44 + 4*3 + 22 = 210, inside the 216px minimum. */
+function titleBar() {
+  const w = 44, mw = 22, gap = 3;
+  let x = Math.max(3, Math.round((VW - (w * 4 + gap * 4 + mw)) / 2));
+  const mk = () => { const r = { x, y: 4, w, h: 16 }; x += w + gap; return r; };
+  const theme = mk(), ctrl = mk(), voice = mk(), reset = mk();
+  return { theme, ctrl, voice, reset, mute: { x, y: 4, w: mw, h: 16 } };
+}
+
+const THEME_BTN = () => titleBar().theme;
 function inTheme(x, y) {
   if (state !== 'title') return false;
   const b = THEME_BTN();
   return x >= b.x - 4 && x <= b.x + b.w + 6 && y >= b.y - 4 && y <= b.y + b.h + 6;
 }
 
-const CTRL_BTN = () => ({ x: 57, y: 4, w: 40, h: 16 });
+const CTRL_BTN = () => titleBar().ctrl;
 function inCtrl(x, y) {
   if (state !== 'title') return false;
   const b = CTRL_BTN();
   return x >= b.x - 3 && x <= b.x + b.w + 5 && y >= b.y - 4 && y <= b.y + b.h + 6;
 }
-const VOICE_BTN = () => ({ x: 103, y: 4, w: 44, h: 16 });
+/* Wipes progress only — unlocked heroes, best score, furthest level — and
+   leaves preferences (theme, controls, voice, mute) alone. Two taps are
+   required, because a five year old will find this button. */
+const RESET_BTN = () => titleBar().reset;
+let resetArmT = 0;
+function inReset(x, y) {
+  if (state !== 'title') return false;
+  const b = RESET_BTN();
+  return x >= b.x - 3 && x <= b.x + b.w + 5 && y >= b.y - 4 && y <= b.y + b.h + 6;
+}
+function tapReset() {
+  if (resetArmT <= 0) { resetArmT = 3; AU.blip(420, 0.07, 'square', 0.2); return; }
+  resetArmT = 0;
+  resetProgress();
+}
+function resetProgress() {
+  unlocked = { mono: true };
+  charId = 'mono';
+  best = 0;
+  bestLevel = 1;
+  level = 1;
+  totalDist = 0;
+  try {
+    localStorage.removeItem('mjd_best');
+    localStorage.removeItem('mjd_bestlevel');
+    localStorage.removeItem('mjd_unlocked');
+    localStorage.removeItem('mjd_char');
+  } catch (e) {}
+  saveUnlocks();
+  AU.sfxStart();
+  Speech.say('Starting over at level one');
+}
+
+const VOICE_BTN = () => titleBar().voice;
 function inVoice(x, y) {
   if (state !== 'title') return false;
   const b = VOICE_BTN();
@@ -2290,6 +2335,7 @@ function pressAt(x, y, id) {
   if (inTheme(x, y)) { cycleTheme(); AU.blip(620, 0.07, 'square', 0.22); return 'theme'; }
   if (inCtrl(x, y)) { cycleControls(); AU.blip(760, 0.07, 'square', 0.22); return 'ctrl'; }
   if (inVoice(x, y)) { cycleVoice(); AU.blip(900, 0.07, 'square', 0.22); return 'voice'; }
+  if (inReset(x, y)) { tapReset(); return 'reset'; }
   if (inMenuBtn(x, y)) { returnToMenu(); return 'menu'; }
   if (inMicBtn(x, y)) { tapMic(); return 'mic'; }
 
@@ -2971,6 +3017,27 @@ function returnToMenu() {
   AU.blip(520, 0.08, 'square', 0.2);
 }
 
+function drawResetBtn() {
+  const b = RESET_BTN();
+  const armed = resetArmT > 0;
+  ctx.globalAlpha = 0.45;
+  rect(b.x, b.y, b.w, b.h, armed ? '#3a1218' : '#0d1a14');
+  ctx.globalAlpha = 1;
+  const edge = armed ? '#ff8f9c' : '#2a4536';
+  rect(b.x, b.y, b.w, 1, edge); rect(b.x, b.y + b.h - 1, b.w, 1, edge);
+  rect(b.x, b.y, 1, b.h, edge); rect(b.x + b.w - 1, b.y, 1, b.h, edge);
+  const cx = b.x + 8, cy = b.y + 8;
+  // circular arrow
+  for (let i = 0; i < 10; i++) {
+    const ang = (i / 10) * Math.PI * 1.6 - 0.4;
+    rect(cx + Math.cos(ang) * 4, cy + Math.sin(ang) * 4, 1, 1, armed ? '#ff8f9c' : P.hud);
+  }
+  rect(cx + 3, cy - 5, 3, 1, armed ? '#ff8f9c' : P.hud);
+  rect(cx + 5, cy - 6, 1, 3, armed ? '#ff8f9c' : P.hud);
+  drawText(armed ? 'SURE?' : 'RESET', b.x + 16, b.y + 6, 1,
+    armed ? '#ffd0d6' : P.hud, '#0a140e');
+}
+
 function drawMenuBtn() {
   const b = MENU_BTN();
   ctx.globalAlpha = 0.5;
@@ -3312,7 +3379,7 @@ function render() {
   ctx.globalAlpha = 1;
 
   if (state === 'play') { drawHUD(); drawTouchPad(); drawMicButton(); }
-  if (state === 'title') { drawTitle(tGlobal); drawMuteBtn(); drawThemeBtn(); drawCtrlBtn(); drawVoiceBtn(); }
+  if (state === 'title') { drawTitle(tGlobal); drawMuteBtn(); drawThemeBtn(); drawCtrlBtn(); drawVoiceBtn(); drawResetBtn(); }
   if (state === 'select') { drawSelect(tGlobal); }   // heading occupies the mute slot
   if (state === 'complete') { drawHUD(); drawComplete(tGlobal); }
   if (state === 'over') { drawHUD(); drawOver(tGlobal); }
@@ -3336,6 +3403,7 @@ function frame(now) {
   if (dt > 0.05) dt = 0.05;     // clamp after tab switches
   tGlobal += dt;
   AU.tickDuck(dt);
+  if (resetArmT > 0) resetArmT -= dt;
   update(dt);
   render();
   requestAnimationFrame(frame);
@@ -3350,7 +3418,8 @@ globalThis.MJD = {
   get ladders() { return ladders; },
   get quizzes() { return quizzes; },
   answerQuiz, solveQuiz, Speech, makeQuestion, activeMicQuiz, MIC_BTN, tapMic,
-  MENU_BTN, returnToMenu,
+  MENU_BTN, returnToMenu, RESET_BTN, tapReset, resetProgress, titleBar,
+  get bestLevel() { return bestLevel; }, get best() { return best; },
   // Build the home-screen icon from the real sprite, so it matches the game.
   renderIcon(size) {
     const c = document.createElement('canvas');
