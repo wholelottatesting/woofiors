@@ -317,9 +317,18 @@ const AU = {
     this.applyVolume();
   },
 
+  // Drop the music under speech, both so the voice is clear and so the mic
+  // does not hear the soundtrack.
+  ducked: false,
+  duck(on) {
+    if (this.ducked === on) return;
+    this.ducked = on;
+    this.applyVolume();
+  },
+
   applyVolume() {
     if (!this.ac) return;
-    const g = this.muted ? 0.0001 : 0.26;
+    const g = this.muted ? 0.0001 : (this.ducked ? 0.05 : 0.26);
     this.master.gain.cancelScheduledValues(this.ac.currentTime);
     this.master.gain.setTargetAtTime(g, this.ac.currentTime, 0.05);
   },
@@ -1409,28 +1418,129 @@ let platforms = [], obstacles = [], coins = [], particles = [], floaters = [], l
    right totem and the gate opens. Wrong totems wobble and buzz — no damage,
    no death, retry as many times as you like. Jumping is already the core
    verb, so this needs no new controls and cannot soft-lock a five year old. */
-const RHYMES = [
-  { w: 'CAT', ok: 'HAT', no: ['SUN', 'DOG', 'BUS'] },
-  { w: 'DOG', ok: 'LOG', no: ['CAT', 'SUN', 'PIG'] },
-  { w: 'SUN', ok: 'FUN', no: ['CAT', 'DOG', 'BED'] },
-  { w: 'BUG', ok: 'RUG', no: ['CAT', 'SUN', 'HAT'] }
-];
-const MISSING = [
-  { show: 'C_T', ok: 'A', no: ['O', 'E', 'I'] },
-  { show: 'D_G', ok: 'O', no: ['A', 'E', 'U'] },
-  { show: 'S_N', ok: 'U', no: ['A', 'O', 'E'] },
-  { show: 'P_G', ok: 'I', no: ['A', 'O', 'U'] }
+/* ---- voice ----
+   TTS reads every question aloud, because a five year old cannot read the
+   sign. ASR lets them answer sound questions out loud. Recognition of child
+   speech is unreliable, so the totems are ALWAYS present as a fallback: say
+   it or jump it, either opens the gate. Nothing here can block progress. */
+let voiceOn = true;
+try { voiceOn = localStorage.getItem('mjd_voice') !== '0'; } catch (e) {}
+
+const Speech = {
+  ttsOK: false, asrOK: false, primed: false,
+  rec: null, listening: false, heard: '', denied: false, onHeard: null,
+
+  init() {
+    this.ttsOK = typeof window.speechSynthesis !== 'undefined' &&
+                 typeof window.SpeechSynthesisUtterance !== 'undefined';
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (SR) {
+      try {
+        const r = new SR();
+        r.lang = 'en-US';
+        r.interimResults = false;
+        r.maxAlternatives = 5;
+        r.continuous = false;
+        r.onresult = (e) => {
+          const words = [];
+          for (let i = 0; i < e.results.length; i++) {
+            for (let j = 0; j < e.results[i].length; j++) {
+              words.push(String(e.results[i][j].transcript).toLowerCase().trim());
+            }
+          }
+          this.heard = words[0] || '';
+          this.listening = false;
+          AU.duck(false);
+          if (this.onHeard) this.onHeard(words);
+        };
+        r.onerror = (e) => {
+          this.listening = false;
+          AU.duck(false);
+          if (e && (e.error === 'not-allowed' || e.error === 'service-not-allowed')) this.denied = true;
+        };
+        r.onend = () => { this.listening = false; AU.duck(false); };
+        this.rec = r;
+        this.asrOK = true;
+      } catch (e) { this.asrOK = false; }
+    }
+  },
+
+  // iOS needs the first utterance to come from a user gesture
+  prime() {
+    if (!this.ttsOK || this.primed) return;
+    this.primed = true;
+    try {
+      const u = new SpeechSynthesisUtterance(' ');
+      u.volume = 0;
+      window.speechSynthesis.speak(u);
+    } catch (e) { this.ttsOK = false; }
+  },
+
+  say(text, onDone) {
+    if (!this.ttsOK || !voiceOn) { if (onDone) setTimeout(onDone, 50); return; }
+    try {
+      window.speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(text);
+      u.rate = 0.85;            // slow and clear for a small listener
+      u.pitch = 1.15;
+      u.volume = 1;
+      if (onDone) { u.onend = onDone; u.onerror = onDone; }
+      AU.duck(true);
+      window.speechSynthesis.speak(u);
+      setTimeout(() => AU.duck(false), Math.min(6000, 700 + text.length * 90));
+    } catch (e) { if (onDone) onDone(); }
+  },
+
+  listen(cb) {
+    if (!this.asrOK || !voiceOn || this.listening || this.denied) return false;
+    this.onHeard = cb;
+    this.heard = '';
+    try {
+      AU.duck(true);            // don't let the soundtrack talk over the child
+      this.rec.start();
+      this.listening = true;
+      return true;
+    } catch (e) {
+      this.listening = false;
+      AU.duck(false);
+      return false;
+    }
+  },
+
+  stop() {
+    if (!this.rec) return;
+    try { this.rec.abort(); } catch (e) {}
+    this.listening = false;
+    AU.duck(false);
+  }
+};
+
+/* Every option a child has to choose between is a SYMBOL they can recognise
+   (a numeral or a single letter), never a word they would have to read.
+   Word-reading questions were removed for exactly that reason. */
+const SOUNDS = [
+  { L: 'T', say: 'tuh', accept: ['t', 'tee', 'tea', 'tuh', 'te'], no: ['B', 'M'] },
+  { L: 'S', say: 'sss', accept: ['s', 'ess', 'es', 'sss'], no: ['R', 'F'] },
+  { L: 'M', say: 'mmm', accept: ['m', 'em', 'mmm'], no: ['N', 'W'] },
+  { L: 'B', say: 'buh', accept: ['b', 'bee', 'be', 'buh'], no: ['D', 'P'] },
+  { L: 'F', say: 'fff', accept: ['f', 'ef', 'eff', 'fff'], no: ['S', 'T'] },
+  { L: 'P', say: 'puh', accept: ['p', 'pee', 'pe', 'puh'], no: ['B', 'D'] }
 ];
 const FIRSTS = [
-  { w: 'SUN', ok: 'S', no: ['M', 'T', 'B'] },
-  { w: 'BALL', ok: 'B', no: ['D', 'P', 'K'] },
-  { w: 'MOON', ok: 'M', no: ['N', 'W', 'S'] },
-  { w: 'TREE', ok: 'T', no: ['F', 'L', 'R'] }
+  { w: 'SUN', ok: 'S', accept: ['s', 'ess', 'sss', 'sun'], no: ['M', 'T'] },
+  { w: 'BALL', ok: 'B', accept: ['b', 'bee', 'buh', 'ball'], no: ['D', 'P'] },
+  { w: 'MOON', ok: 'M', accept: ['m', 'em', 'mmm', 'moon'], no: ['N', 'W'] },
+  { w: 'TREE', ok: 'T', accept: ['t', 'tee', 'tea', 'tuh', 'tree'], no: ['F', 'L'] },
+  { w: 'FISH', ok: 'F', accept: ['f', 'ef', 'fff', 'fish'], no: ['S', 'H'] }
 ];
 const LETTERS = [
-  { ok: 'B', no: ['D', 'P'] }, { ok: 'M', no: ['W', 'N'] },
-  { ok: 'S', no: ['Z', 'C'] }, { ok: 'A', no: ['V', 'R'] }
+  { ok: 'B', no: ['D', 'P'], accept: ['b', 'bee', 'be'] },
+  { ok: 'M', no: ['W', 'N'], accept: ['m', 'em'] },
+  { ok: 'S', no: ['Z', 'C'], accept: ['s', 'ess', 'es'] },
+  { ok: 'A', no: ['V', 'R'], accept: ['a', 'ay', 'eh'] },
+  { ok: 'T', no: ['F', 'L'], accept: ['t', 'tee', 'tea'] }
 ];
+const NUMWORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine'];
 
 const pick = arr => arr[Math.floor(Math.random() * arr.length)];
 function shuffle(a) {
@@ -1442,8 +1552,8 @@ function shuffle(a) {
 }
 
 function makeQuestion(lv) {
-  // level 2 stays on counting and letter spotting; later levels add the rest
-  const types = lv < 3 ? ['count', 'letter'] : ['count', 'add', 'letter', 'missing', 'rhyme', 'first'];
+  // level 2 is counting and letter spotting; sound questions join from level 3
+  const types = lv < 3 ? ['count', 'letter'] : ['count', 'add', 'letter', 'sound', 'first'];
   const type = pick(types);
 
   if (type === 'count') {
@@ -1453,36 +1563,46 @@ function makeQuestion(lv) {
       const d = n + (Math.random() < 0.5 ? -1 : 1) * (1 + Math.floor(Math.random() * 2));
       if (d >= 1 && d <= 7) opts.add(String(d));
     }
-    return { prompt: 'HOW MANY?', bananas: n, ok: String(n), opts: shuffle([...opts]) };
+    return {
+      prompt: 'HOW MANY?', bananas: n, ok: String(n), opts: shuffle([...opts]),
+      say: 'How many bananas?', accept: [String(n), NUMWORDS[n]], mic: true
+    };
   }
   if (type === 'add') {
     const a = 1 + Math.floor(Math.random() * 3), b = 1 + Math.floor(Math.random() * 3);
-    const s = a + b;
-    const opts = new Set([String(s)]);
+    const s2 = a + b;
+    const opts = new Set([String(s2)]);
     while (opts.size < 3) {
-      const d = s + (Math.random() < 0.5 ? -1 : 1) * (1 + Math.floor(Math.random() * 2));
+      const d = s2 + (Math.random() < 0.5 ? -1 : 1) * (1 + Math.floor(Math.random() * 2));
       if (d >= 1 && d <= 9) opts.add(String(d));
     }
-    return { prompt: a + ' + ' + b + ' = ?', ok: String(s), opts: shuffle([...opts]) };
+    return {
+      prompt: a + ' + ' + b + ' = ?', ok: String(s2), opts: shuffle([...opts]),
+      say: 'What is ' + NUMWORDS[a] + ' plus ' + NUMWORDS[b] + '?',
+      accept: [String(s2), NUMWORDS[s2]], mic: true
+    };
   }
   if (type === 'letter') {
     const q = pick(LETTERS);
-    return { prompt: 'FIND THE ' + q.ok, ok: q.ok, opts: shuffle([q.ok, ...q.no]) };
+    return {
+      prompt: 'FIND THE ' + q.ok, ok: q.ok, opts: shuffle([q.ok, ...q.no]),
+      say: 'Find the letter ' + q.ok + '. Or say it.', accept: q.accept, mic: true
+    };
   }
-  if (type === 'missing') {
-    const q = pick(MISSING);
-    return { prompt: q.show, sub: 'MISSING LETTER', ok: q.ok, opts: shuffle([q.ok, q.no[0], q.no[1]]) };
-  }
-  if (type === 'rhyme') {
-    const q = pick(RHYMES);
-    return { prompt: 'RHYMES WITH ' + q.w, ok: q.ok, opts: shuffle([q.ok, q.no[0], q.no[1]]) };
+  if (type === 'sound') {
+    const q = pick(SOUNDS);
+    return {
+      prompt: 'SAY THE SOUND', big: q.L, ok: q.L, opts: shuffle([q.L, ...q.no]),
+      say: 'What sound does the letter ' + q.L + ' make?', accept: q.accept, mic: true
+    };
   }
   const q = pick(FIRSTS);
-  return { prompt: q.w + ' STARTS WITH', ok: q.ok, opts: shuffle([q.ok, q.no[0], q.no[1]]) };
+  return {
+    prompt: q.w, sub: 'WHAT SOUND FIRST?', ok: q.ok, opts: shuffle([q.ok, ...q.no]),
+    say: 'What sound does ' + q.w.toLowerCase() + ' start with?', accept: q.accept, mic: true
+  };
 }
-let genX = 0, lastGroundY = 0, lastLadderX = -9999, lastQuizX = -9999, prunedX = -99999, levelMinX = -60;
-const CLIMB_SPD = 56;      // forward (hold) climb speed, px/s
-const LADDER_RISE = 48;    // taller than the 42px jump apex, so the ladder is the way up
+
 let best = 0;
 try { best = parseInt(localStorage.getItem('mjd_best') || '0', 10) || 0; } catch (e) {}
 
@@ -1525,6 +1645,10 @@ function refreshMove() {
 
 /* ---------------- level generation ---------------- */
 const LEVELS_Y = [140, 124, 108, 92];
+
+let genX = 0, lastGroundY = 0, lastLadderX = -9999, lastQuizX = -9999, prunedX = -99999, levelMinX = -60;
+const CLIMB_SPD = 56;      // forward (hold) climb speed, px/s
+const LADDER_RISE = 48;    // taller than the 42px jump apex, so the ladder is the way up
 
 function addPlatform(x, y, w) {
   // keep everything on whole pixels so edges stay crisp at low resolution
@@ -1633,7 +1757,8 @@ function genQuizSection(y) {
   const q = makeQuestion(level);
   const quiz = {
     x: genX, y: y, gateX: genX + 206, q: q,
-    solved: false, wrongIdx: -1, wrongT: 0, openT: 0
+    solved: false, wrongIdx: -1, wrongT: 0, openT: 0,
+    asked: false, wantListen: false, tries: 0, micOff: false, heardWrong: '', heardT: 0, listenCD: 0
   };
   quizzes.push(quiz);
   // three low, wide totems — easy to land on from a standstill or a walk-up
@@ -1754,6 +1879,7 @@ function resetGame(keepBananas) {
   camX = 0; genX = 0; lastGroundY = 140; shake = 0; flashT = 0;
   lastObstacleX = -9999; lastLadderX = -9999; lastQuizX = -9999;
   goal = null; levelGenDone = false; prunedX = -99999; levelMinX = -56;
+  if (typeof Speech !== 'undefined') Speech.stop();
   cfg = levelCfg(level);
   addPlatform(-80, 140, 260);     // generous safe start
   genX = 180;
@@ -1907,21 +2033,73 @@ function puff(x, y, c) {
 // Right: gate opens, bananas, fanfare. Wrong: a wobble and a buzz, nothing else.
 // Deliberately no hearts lost and no progress reset — a five year old should be
 // able to try all three without being punished for guessing.
+/* Approach → speak the question → listen. Re-ask on a miss, up to a few
+   tries, then fall quiet and leave the totems as the way through. */
+function updateQuizVoice(dt) {
+  for (const q of quizzes) {
+    if (q.solved) continue;
+    const near = player.x > q.x + 10 && player.x < q.gateX + 10;
+    if (!near) continue;
+
+    if (!q.asked) {
+      q.asked = true;
+      q.tries = 0;
+      Speech.say(q.q.say, () => { q.wantListen = true; });
+      return;
+    }
+    if (q.listenCD > 0) q.listenCD -= dt;
+
+    // Re-arm after ANY failed attempt, including recognition errors like
+    // no-speech or network. Without this a single error left the mic dead and
+    // the child got exactly one try.
+    if (!Speech.listening && !q.wantListen && !q.micOff &&
+        q.tries > 0 && q.tries < 4 && q.listenCD <= 0) {
+      q.wantListen = true;
+    }
+
+    if (q.wantListen && !Speech.listening && !q.solved && q.tries < 4) {
+      q.wantListen = false;
+      q.tries++;
+      q.listenCD = 1.6;
+      const started = Speech.listen(words => {
+        if (q.solved) return;
+        const hit = words.some(w => q.q.accept.some(a => w === a || w.split(/\s+/).indexOf(a) >= 0));
+        if (hit) { solveQuiz(q, 'voice'); }
+        else {
+          q.heardWrong = String(words[0] || '');
+          q.heardT = 1.6;
+          if (q.tries < 4) Speech.say('Try again. ' + q.q.say, () => { q.wantListen = true; });
+        }
+      });
+      if (!started) q.micOff = true;    // no mic, no permission: totems only
+    }
+  }
+}
+
+function solveQuiz(q, how) {
+  if (q.solved) return;
+  q.solved = true;
+  q.openT = 1;
+  q.how = how;
+  player.bananas += 5;
+  Speech.stop();
+  AU.sfxWin();
+  Speech.say(how === 'voice' ? 'Yes! Great talking!' : 'Yes! Well done!');
+  for (let i = 0; i < 24; i++) {
+    puff(q.gateX - 10 + Math.random() * 20, q.y - 20 - Math.random() * 30,
+      i % 2 ? P.banana : '#fff6c4');
+  }
+}
+
 function answerQuiz(q, idx) {
   if (q.solved) return;
   if (q.q.opts[idx] === q.q.ok) {
-    q.solved = true;
-    q.openT = 1;
-    player.bananas += 5;
-    AU.sfxWin();
-    for (let i = 0; i < 24; i++) {
-      puff(q.gateX - 10 + Math.random() * 20, q.y - 20 - Math.random() * 30,
-        i % 2 ? P.banana : '#fff6c4');
-    }
+    solveQuiz(q, 'jump');
   } else if (q.wrongIdx !== idx || q.wrongT <= 0) {
     q.wrongIdx = idx;
     q.wrongT = 0.6;
     AU.blip(180, 0.18, 'square', 0.22);
+    Speech.say('Not that one. ' + q.q.say, () => { q.wantListen = true; });
     for (let i = 0; i < 5; i++) {
       puff(q.x + 63 + idx * 48, q.y - 18, '#e8956b');
     }
@@ -2021,6 +2199,19 @@ function inCtrl(x, y) {
   const b = CTRL_BTN();
   return x >= b.x - 3 && x <= b.x + b.w + 5 && y >= b.y - 4 && y <= b.y + b.h + 6;
 }
+const VOICE_BTN = () => ({ x: 103, y: 4, w: 44, h: 16 });
+function inVoice(x, y) {
+  if (state !== 'title') return false;
+  const b = VOICE_BTN();
+  return x >= b.x - 3 && x <= b.x + b.w + 5 && y >= b.y - 4 && y <= b.y + b.h + 6;
+}
+function cycleVoice() {
+  voiceOn = !voiceOn;
+  try { localStorage.setItem('mjd_voice', voiceOn ? '1' : '0'); } catch (e) {}
+  if (!voiceOn) Speech.stop();
+  else Speech.say('Voice on');
+}
+
 function cycleControls() {
   controlMode = controlMode === 'pad' ? 'tap' : 'pad';
   try { localStorage.setItem('mjd_controls', controlMode); } catch (e) {}
@@ -2035,9 +2226,11 @@ function toLogical(clientX, clientY) {
 
 function pressAt(x, y, id) {
   AU.unlock();
+  Speech.prime();
   if (inMute(x, y)) { AU.toggleMute(); return 'mute'; }
   if (inTheme(x, y)) { cycleTheme(); AU.blip(620, 0.07, 'square', 0.22); return 'theme'; }
   if (inCtrl(x, y)) { cycleControls(); AU.blip(760, 0.07, 'square', 0.22); return 'ctrl'; }
+  if (inVoice(x, y)) { cycleVoice(); AU.blip(900, 0.07, 'square', 0.22); return 'voice'; }
 
   if (state === 'select') {                     // pick a character
     for (const s of charSlots()) {
@@ -2168,7 +2361,8 @@ function update(dt) {
   if (player.buffer > 0) player.buffer -= dt;
   if (player.ladderCD > 0) player.ladderCD -= dt;
   if (player.ladderHintT > 0) player.ladderHintT -= dt;
-  for (const q of quizzes) if (q.wrongT > 0) q.wrongT -= dt;
+  for (const q of quizzes) { if (q.wrongT > 0) q.wrongT -= dt; if (q.heardT > 0) q.heardT -= dt; }
+  updateQuizVoice(dt);
 
   if (player.onLadder) {
     if (player.buffer > 0) {                  // tap left to leap off the ladder
@@ -2420,11 +2614,13 @@ function drawQuizzes() {
     const cxq = sx + 103, top = gy - 62;
     const label = q.q.prompt;
     const wq = Math.max(70, textWidth(label, 1) + 14);
-    rect(cxq - wq / 2, top, wq, q.q.bananas ? 22 : (q.q.sub ? 20 : 14), '#3a2a1c');
-    rect(cxq - wq / 2 + 1, top + 1, wq - 2, (q.q.bananas ? 22 : (q.q.sub ? 20 : 14)) - 2, '#6b4a2e');
+    const sh = q.q.bananas ? 22 : ((q.q.sub || q.q.big) ? 24 : 14);
+    rect(cxq - wq / 2, top, wq, sh, '#3a2a1c');
+    rect(cxq - wq / 2 + 1, top + 1, wq - 2, sh - 2, '#6b4a2e');
     rect(cxq - wq / 2 + 1, top + 1, wq - 2, 1, '#8a6239');
     drawTextCentered(label, cxq, top + 4, 1, '#fff6c4', '#2a1a10');
     if (q.q.sub) drawTextCentered(q.q.sub, cxq, top + 12, 1, '#d8c9a4', '#2a1a10');
+    if (q.q.big) drawTextCentered(q.q.big, cxq, top + 11, 2, '#ffd34d', '#2a1a10');
     if (q.q.bananas) {                      // draw the things to be counted
       const n = q.q.bananas, x0 = cxq - (n * 7) / 2 + 3;
       for (let i = 0; i < n; i++) {
@@ -2437,7 +2633,7 @@ function drawQuizzes() {
       }
     }
     // post
-    rect(cxq - 1, top + (q.q.bananas ? 22 : (q.q.sub ? 20 : 14)), 2, 10, '#4a3220');
+    rect(cxq - 1, top + sh, 2, 10, '#4a3220');
 
     // ---- answer totems ----
     for (let i = 0; i < 3; i++) {
@@ -2450,6 +2646,31 @@ function drawQuizzes() {
       rect(tx + 1 + shakeX, ty + 1, 20, 1, wrong ? '#b06a52' : (right ? '#5fae79' : P.stumpTop));
       drawTextCentered(q.q.opts[i], tx + 11 + shakeX, ty + 6, 1,
         right ? '#ffffff' : '#fff6c4', '#2a1a10');
+    }
+
+    // ---- microphone state ----
+    if (!q.solved && q.q.mic && !q.micOff && Speech.asrOK && voiceOn) {
+      // beside the sign, not above it: the sign text lives directly overhead
+      const mx = sx + 24, my = gy - 44;
+      const on = Speech.listening;
+      ctx.globalAlpha = on ? 1 : 0.45;
+      // mic body
+      rect(mx - 3, my, 6, 9, on ? '#ff8f9c' : '#8a8f98');
+      rect(mx - 3, my, 6, 2, '#ffffff');
+      rect(mx - 5, my + 7, 10, 2, on ? '#ff8f9c' : '#8a8f98');
+      rect(mx - 1, my + 9, 2, 3, '#8a8f98');
+      rect(mx - 4, my + 12, 8, 1, '#8a8f98');
+      if (on) {                                  // animated level bars
+        for (let i = 0; i < 4; i++) {
+          const h = 2 + Math.abs(Math.sin(tGlobal * 7 + i)) * 7;
+          rect(mx + 8 + i * 3, my + 8 - h, 2, h, '#ff8f9c');
+          rect(mx - 10 - i * 3, my + 8 - h, 2, h, '#ff8f9c');
+        }
+      }
+      ctx.globalAlpha = 1;
+      if (on) drawTextCentered('SAY IT!', mx, my + 16, 1, '#ffd34d', '#2a1a10');
+      else if (q.heardT > 0) drawTextCentered('I HEARD ' + q.heardWrong.toUpperCase().slice(0, 8), mx, my + 16, 1, '#ffb0bb', '#2a1a10');
+      else drawTextCentered('SAY OR JUMP', mx, my + 16, 1, '#cfe9d7', '#2a1a10');
     }
 
     // ---- vine gate ----
@@ -2661,6 +2882,21 @@ function drawTouchPad() {
   ctx.globalAlpha = !player.onGround ? 0.6 : 0.24;
   drawTextCentered('JUMP', Math.round(VW * 0.75), cy + 9, 1, P.hud);
   ctx.globalAlpha = 1;
+}
+
+function drawVoiceBtn() {
+  const b = VOICE_BTN();
+  ctx.globalAlpha = 0.45;
+  rect(b.x, b.y, b.w, b.h, '#0d1a14');
+  ctx.globalAlpha = 1;
+  rect(b.x, b.y, b.w, 1, '#2a4536'); rect(b.x, b.y + b.h - 1, b.w, 1, '#2a4536');
+  rect(b.x, b.y, 1, b.h, '#2a4536'); rect(b.x + b.w - 1, b.y, 1, b.h, '#2a4536');
+  const cx = b.x + 8, cy = b.y + 8;
+  rect(cx - 2, cy - 5, 4, 7, voiceOn ? '#9ff0b4' : '#6b7a70');
+  rect(cx - 4, cy + 1, 8, 2, voiceOn ? '#9ff0b4' : '#6b7a70');
+  rect(cx - 1, cy + 3, 2, 3, voiceOn ? '#9ff0b4' : '#6b7a70');
+  if (!voiceOn) { rect(cx - 5, cy - 5, 1, 1, '#ff8f9c'); rect(cx + 4, cy + 4, 1, 1, '#ff8f9c'); }
+  drawText(voiceOn ? 'ON' : 'OFF', b.x + 17, b.y + 6, 1, P.hud, '#0a140e');
 }
 
 function drawMuteBtn() {
@@ -2929,7 +3165,7 @@ function render() {
   ctx.globalAlpha = 1;
 
   if (state === 'play') { drawHUD(); drawTouchPad(); }
-  if (state === 'title') { drawTitle(tGlobal); drawMuteBtn(); drawThemeBtn(); drawCtrlBtn(); }
+  if (state === 'title') { drawTitle(tGlobal); drawMuteBtn(); drawThemeBtn(); drawCtrlBtn(); drawVoiceBtn(); }
   if (state === 'select') { drawSelect(tGlobal); }   // heading occupies the mute slot
   if (state === 'complete') { drawHUD(); drawComplete(tGlobal); }
   if (state === 'over') { drawHUD(); drawOver(tGlobal); }
@@ -2965,7 +3201,8 @@ globalThis.MJD = {
   get input() { return input; },
   get ladders() { return ladders; },
   get quizzes() { return quizzes; },
-  answerQuiz,
+  answerQuiz, solveQuiz, Speech, makeQuestion,
+  get voiceOn() { return voiceOn; }, cycleVoice,
   get platforms() { return platforms; },
   get obstacles() { return obstacles; },
   get camX() { return camX; },
@@ -2996,6 +3233,7 @@ globalThis.MJD = {
   }
 };
 
+Speech.init();
 applyTheme();   // pick day/night from the OS before the first layer bake
 resize();
 resetGame();

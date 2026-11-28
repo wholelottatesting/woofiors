@@ -106,24 +106,48 @@ it stays correct in portrait at nine characters and beyond.
 ## Answer gates
 
 From level 2, each level contains one kindergarten answer gate: a vine gate
-blocks the path, three totems stand in front of it labelled with answers, and
-a sign overhead asks the question. Jump onto the correct totem and the gate
-opens for +5 bananas.
+blocks the path, three totems stand in front of it, and a sign overhead asks
+the question. A voice reads the question aloud, and the answer can be
+**spoken into the microphone or jumped on**. Either opens the gate, for +5
+bananas.
 
-Design constraints it was built to:
+### Why it is built this way
 
-- **Uses only the existing verbs.** Jumping already exists, so nothing new to
-  learn. Left/right branching does not work in a side-scroller, which is why
-  the answers are things you jump *on* rather than doors you walk *through*.
-- **Cannot punish or soft-lock.** A wrong totem wobbles and buzzes; no heart
-  is lost, no progress is reset, and you may try all three. Totems have no
-  side collision, so you can walk straight past and come back.
-- **Fast.** Two to four seconds, not a quiz screen.
+- **The player cannot read.** Every question is spoken with `speechSynthesis`
+  on approach, repeated after a wrong answer. Crucially, every *option* is a
+  symbol a five year old can recognise — a numeral or a single letter — never
+  a word they would have to read. Word-reading questions (rhyming with
+  HAT/SUN/DOG options) were removed for exactly that reason.
+- **Speech recognition of child speech is unreliable.** So the totems are
+  always present. Say it or jump it. If the mic is denied, unsupported, or
+  simply mishears four times in a row, the totems still work and the gate is
+  still passable. There is no state in which a child is stuck.
+- **Nothing punishes.** Wrong totem: a wobble and a buzz. Wrong word: "try
+  again" and another listen. No heart lost, no progress reset, unlimited
+  attempts.
+- **Uses only the existing verbs.** Left/right branching does not work in a
+  side-scroller — you pass through every lane in turn — so answers are things
+  you jump *on*, and jumping already exists.
 
-Question types, drawn from `makeQuestion()`: counting drawn bananas, addition
-within 6, letter spotting, missing middle letter (`C_T`), rhyming, and initial
-sounds. Level 2 is restricted to counting and letter spotting; later levels
-draw from the full set.
+### Voice plumbing
+
+- TTS is primed on the first user gesture (iOS requires this) alongside the
+  audio unlock.
+- Music ducks to 5% while speaking or listening, so the voice is audible and
+  the microphone does not hear the soundtrack.
+- Recognition re-arms after *any* failed attempt including `no-speech` and
+  network errors, up to four tries. Without that a single error left the mic
+  dead after one go.
+- Accepted answers are generous per question (`T` accepts "t", "tee", "tea",
+  "tuh"), because single letters are the worst case for speech recognition.
+- A `VOICE ON/OFF` button on the title screen disables both halves.
+
+### Question types
+
+`makeQuestion()` produces: counting drawn bananas, addition within 6, letter
+spotting, letter sounds ("what sound does T make?"), and initial sounds
+("what does *sun* start with?"). Level 2 is restricted to counting and letter
+spotting; later levels draw from the full set.
 
 ## Level-generation invariants
 
