@@ -1429,6 +1429,7 @@ try { voiceOn = localStorage.getItem('mjd_voice') !== '0'; } catch (e) {}
 const Speech = {
   ttsOK: false, asrOK: false, primed: false,
   rec: null, listening: false, heard: '', denied: false, onHeard: null,
+  lastErr: '', startFails: 0, everStarted: false,
 
   init() {
     this.ttsOK = typeof window.speechSynthesis !== 'undefined' &&
@@ -1456,6 +1457,7 @@ const Speech = {
         r.onerror = (e) => {
           this.listening = false;
           AU.duck(false);
+          this.lastErr = (e && e.error) ? String(e.error) : 'error';
           if (e && (e.error === 'not-allowed' || e.error === 'service-not-allowed')) this.denied = true;
         };
         r.onend = () => { this.listening = false; AU.duck(false); };
@@ -1499,9 +1501,12 @@ const Speech = {
       AU.duck(true);            // don't let the soundtrack talk over the child
       this.rec.start();
       this.listening = true;
+      this.everStarted = true;
       return true;
     } catch (e) {
       this.listening = false;
+      this.startFails++;
+      this.lastErr = (e && e.name) ? String(e.name) : 'startfail';
       AU.duck(false);
       return false;
     }
@@ -2076,6 +2081,40 @@ function updateQuizVoice(dt) {
   }
 }
 
+// The unsolved mic gate the player is standing at, if any.
+function activeMicQuiz() {
+  if (state !== 'play' || !voiceOn) return null;
+  for (const q of quizzes) {
+    if (q.solved || !q.q.mic) continue;
+    if (player.x > q.x + 10 && player.x < q.gateX + 10) return q;
+  }
+  return null;
+}
+
+// A real button, because iOS will not start speech recognition (and so never
+// shows its microphone permission prompt) unless start() happens inside a
+// genuine user gesture. Chaining off the text-to-speech onend callback is not
+// one, which is why no prompt ever appeared.
+const MIC_BTN = () => ({ x: Math.round(VW / 2 - 26), y: 31, w: 52, h: 26 });
+function inMicBtn(x, y) {
+  if (!activeMicQuiz()) return false;
+  if (!Speech.asrOK || Speech.denied || Speech.listening) return false;
+  const b = MIC_BTN();
+  return x >= b.x - 6 && x <= b.x + b.w + 6 && y >= b.y - 6 && y <= b.y + b.h + 8;
+}
+function tapMic() {
+  const q = activeMicQuiz();
+  if (!q) return;
+  q.tries = 0;                     // a deliberate tap earns a fresh set of tries
+  q.listenCD = 1.6;
+  Speech.listen(words => {
+    if (q.solved) return;
+    const hit = words.some(w => q.q.accept.some(a2 => w === a2 || w.split(/\s+/).indexOf(a2) >= 0));
+    if (hit) solveQuiz(q, 'voice');
+    else { q.heardWrong = String(words[0] || ''); q.heardT = 2.2; }
+  });
+}
+
 function solveQuiz(q, how) {
   if (q.solved) return;
   q.solved = true;
@@ -2231,6 +2270,7 @@ function pressAt(x, y, id) {
   if (inTheme(x, y)) { cycleTheme(); AU.blip(620, 0.07, 'square', 0.22); return 'theme'; }
   if (inCtrl(x, y)) { cycleControls(); AU.blip(760, 0.07, 'square', 0.22); return 'ctrl'; }
   if (inVoice(x, y)) { cycleVoice(); AU.blip(900, 0.07, 'square', 0.22); return 'voice'; }
+  if (inMicBtn(x, y)) { tapMic(); return 'mic'; }
 
   if (state === 'select') {                     // pick a character
     for (const s of charSlots()) {
@@ -2649,18 +2689,25 @@ function drawQuizzes() {
     }
 
     // ---- microphone state ----
-    if (!q.solved && q.q.mic && !q.micOff && Speech.asrOK && voiceOn) {
-      // beside the sign, not above it: the sign text lives directly overhead
+    if (!q.solved && q.q.mic && voiceOn) {
+      // Always render something, even when the mic is unavailable, so the
+      // state is never a silent mystery.
       const mx = sx + 24, my = gy - 44;
       const on = Speech.listening;
-      ctx.globalAlpha = on ? 1 : 0.45;
-      // mic body
+      let msg, col;
+      if (!Speech.asrOK) { msg = 'NO MIC HERE'; col = '#ffb0bb'; }
+      else if (Speech.denied) { msg = 'MIC BLOCKED'; col = '#ffb0bb'; }
+      else if (on) { msg = 'SAY IT!'; col = '#ffd34d'; }
+      else if (q.heardT > 0) { msg = 'I HEARD ' + q.heardWrong.toUpperCase().slice(0, 8); col = '#ffb0bb'; }
+      else { msg = 'OR JUMP ONE'; col = '#cfe9d7'; }
+
+      ctx.globalAlpha = on ? 1 : 0.5;
       rect(mx - 3, my, 6, 9, on ? '#ff8f9c' : '#8a8f98');
       rect(mx - 3, my, 6, 2, '#ffffff');
       rect(mx - 5, my + 7, 10, 2, on ? '#ff8f9c' : '#8a8f98');
       rect(mx - 1, my + 9, 2, 3, '#8a8f98');
       rect(mx - 4, my + 12, 8, 1, '#8a8f98');
-      if (on) {                                  // animated level bars
+      if (on) {
         for (let i = 0; i < 4; i++) {
           const h = 2 + Math.abs(Math.sin(tGlobal * 7 + i)) * 7;
           rect(mx + 8 + i * 3, my + 8 - h, 2, h, '#ff8f9c');
@@ -2668,9 +2715,7 @@ function drawQuizzes() {
         }
       }
       ctx.globalAlpha = 1;
-      if (on) drawTextCentered('SAY IT!', mx, my + 16, 1, '#ffd34d', '#2a1a10');
-      else if (q.heardT > 0) drawTextCentered('I HEARD ' + q.heardWrong.toUpperCase().slice(0, 8), mx, my + 16, 1, '#ffb0bb', '#2a1a10');
-      else drawTextCentered('SAY OR JUMP', mx, my + 16, 1, '#cfe9d7', '#2a1a10');
+      drawTextCentered(msg, mx, my + 16, 1, col, '#2a1a10');
     }
 
     // ---- vine gate ----
@@ -2798,6 +2843,7 @@ function audioStatus() {
 function drawAudioStatus() {
   // only the title and play screens have clear space under the speaker icon
   if (state !== 'title' && state !== 'play') return;
+  if (activeMicQuiz()) return;      // the mic button owns that strip at a gate
   const s = audioStatus();
   if (!s) return;
   const b = MUTE_BTN();
@@ -2882,6 +2928,43 @@ function drawTouchPad() {
   ctx.globalAlpha = !player.onGround ? 0.6 : 0.24;
   drawTextCentered('JUMP', Math.round(VW * 0.75), cy + 9, 1, P.hud);
   ctx.globalAlpha = 1;
+}
+
+function drawMicButton() {
+  const q = activeMicQuiz();
+  if (!q) return;
+  const b = MIC_BTN();
+  const on = Speech.listening;
+  const dead = !Speech.asrOK || Speech.denied;
+
+  ctx.globalAlpha = 0.82;
+  rect(b.x, b.y, b.w, b.h, '#0d1a14');
+  ctx.globalAlpha = 1;
+  const edge = on ? '#ff8f9c' : (dead ? '#6b5055' : '#ffd34d');
+  rect(b.x, b.y, b.w, 1, edge); rect(b.x, b.y + b.h - 1, b.w, 1, edge);
+  rect(b.x, b.y, 1, b.h, edge); rect(b.x + b.w - 1, b.y, 1, b.h, edge);
+
+  const cx = b.x + b.w / 2, cy = b.y + 8;
+  rect(cx - 2, cy - 4, 4, 7, on ? '#ff8f9c' : (dead ? '#6b5055' : P.hud));
+  rect(cx - 4, cy + 2, 8, 1, on ? '#ff8f9c' : (dead ? '#6b5055' : P.hud));
+  rect(cx - 1, cy + 3, 2, 3, on ? '#ff8f9c' : (dead ? '#6b5055' : P.hud));
+  if (on) {
+    for (let i = 0; i < 3; i++) {
+      const h = 2 + Math.abs(Math.sin(tGlobal * 7 + i)) * 5;
+      rect(cx + 6 + i * 3, cy - h / 2, 2, h, '#ff8f9c');
+      rect(cx - 8 - i * 3, cy - h / 2, 2, h, '#ff8f9c');
+    }
+  }
+  const label = on ? 'LISTENING' : (dead ? 'NO MIC' : 'TAP TO TALK');
+  drawTextCentered(label, cx, b.y + b.h - 8, 1, on ? '#ff8f9c' : (dead ? '#9a8a8d' : P.hud), '#0a140e');
+
+  // one-line diagnostic so a failure is reportable rather than invisible
+  if (dead || Speech.lastErr) {
+    const diag = !Speech.asrOK ? 'NO SPEECH API'
+      : Speech.denied ? 'PERMISSION DENIED'
+      : ('LAST ' + Speech.lastErr.toUpperCase().slice(0, 14));
+    drawTextCentered(diag, cx, b.y + b.h + 3, 1, '#9a8a8d', '#0a140e');
+  }
 }
 
 function drawVoiceBtn() {
@@ -3164,7 +3247,7 @@ function render() {
   rect(0, 0, VW, 10, P.topShade);
   ctx.globalAlpha = 1;
 
-  if (state === 'play') { drawHUD(); drawTouchPad(); }
+  if (state === 'play') { drawHUD(); drawTouchPad(); drawMicButton(); }
   if (state === 'title') { drawTitle(tGlobal); drawMuteBtn(); drawThemeBtn(); drawCtrlBtn(); drawVoiceBtn(); }
   if (state === 'select') { drawSelect(tGlobal); }   // heading occupies the mute slot
   if (state === 'complete') { drawHUD(); drawComplete(tGlobal); }
@@ -3201,7 +3284,7 @@ globalThis.MJD = {
   get input() { return input; },
   get ladders() { return ladders; },
   get quizzes() { return quizzes; },
-  answerQuiz, solveQuiz, Speech, makeQuestion,
+  answerQuiz, solveQuiz, Speech, makeQuestion, activeMicQuiz, MIC_BTN, tapMic,
   get voiceOn() { return voiceOn; }, cycleVoice,
   get platforms() { return platforms; },
   get obstacles() { return obstacles; },
