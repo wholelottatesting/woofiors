@@ -1456,6 +1456,7 @@ const Speech = {
   ttsOK: false, asrOK: false, primed: false,
   rec: null, listening: false, heard: '', denied: false, onHeard: null,
   lastErr: '', startFails: 0, everStarted: false,
+  everSpoke: false, lastTtsErr: '', sayCount: 0,
 
   init() {
     this.ttsOK = typeof window.speechSynthesis !== 'undefined' &&
@@ -1501,20 +1502,27 @@ const Speech = {
   },
 
   // iOS needs the first utterance to come from a user gesture
+  /* Must be a REAL, audible utterance inside a user gesture. The previous
+     version primed with a silent space, which iOS ignores entirely — so
+     speech was never unlocked and every later question was refused. */
   prime() {
     if (!this.ttsOK || this.primed) return;
     this.primed = true;
     try {
-      const u = new SpeechSynthesisUtterance(' ');
-      u.volume = 0;
+      const u = new SpeechSynthesisUtterance("Let's go!");
+      u.rate = 1; u.pitch = 1.2; u.volume = 1;
+      u.onstart = () => { this.everSpoke = true; };
       window.speechSynthesis.speak(u);
-    } catch (e) { this.ttsOK = false; }
+    } catch (e) { this.ttsOK = false; this.lastTtsErr = 'prime-throw'; }
   },
 
   say(text, onDone) {
     if (!this.ttsOK || !voiceOn) { if (onDone) setTimeout(onDone, 50); return; }
     try {
-      window.speechSynthesis.cancel();
+      // Safari drops an utterance queued immediately after cancel(); only
+      // cancel when something is actually in flight, then speak next tick.
+      const busy = window.speechSynthesis.speaking || window.speechSynthesis.pending;
+      if (busy) window.speechSynthesis.cancel();
       const u = new SpeechSynthesisUtterance(text);
       u.rate = 0.85;            // slow and clear for a small listener
       u.pitch = 1.15;
@@ -1525,8 +1533,15 @@ const Speech = {
       const restore = () => AU.unduck();
       u.addEventListener && u.addEventListener('end', restore);
       u.addEventListener && u.addEventListener('error', restore);
-      window.speechSynthesis.speak(u);
-    } catch (e) { AU.unduck(); if (onDone) onDone(); }
+      u.onstart = () => { this.everSpoke = true; };
+      this.sayCount++;
+      if (busy) setTimeout(() => { try { window.speechSynthesis.speak(u); } catch (e2) {} }, 60);
+      else window.speechSynthesis.speak(u);
+    } catch (e) {
+      this.lastTtsErr = (e && e.name) ? String(e.name) : 'speak-throw';
+      AU.unduck();
+      if (onDone) onDone();
+    }
   },
 
   listen(cb, fromGesture) {
@@ -2112,7 +2127,34 @@ function activeMicQuiz() {
 // shows its microphone permission prompt) unless start() happens inside a
 // genuine user gesture. Chaining off the text-to-speech onend callback is not
 // one, which is why no prompt ever appeared.
-const MIC_BTN = () => ({ x: Math.round(VW / 2 - 26), y: 31, w: 52, h: 26 });
+/* Two gesture-backed buttons at a gate: HEAR re-reads the question, SAY
+   opens the microphone. HEAR matters because iOS is far happier speaking
+   from a direct tap than from a timer, and a five year old will want the
+   question repeated anyway. */
+function gateButtons() {
+  const w = 52, h = 26, gap = 4;
+  const cx = Math.round(VW / 2);
+  return {
+    hear: { x: cx - w - gap / 2, y: 31, w, h },
+    say: { x: cx + gap / 2, y: 31, w, h }
+  };
+}
+const MIC_BTN = () => gateButtons().say;
+const HEAR_BTN = () => gateButtons().hear;
+
+function inHearBtn(x, y) {
+  const q = activeMicQuiz();
+  if (!q || !Speech.ttsOK) return false;
+  const b = HEAR_BTN();
+  return x >= b.x - 5 && x <= b.x + b.w + 5 && y >= b.y - 6 && y <= b.y + b.h + 8;
+}
+function tapHear() {
+  const q = activeMicQuiz();
+  if (!q) return;
+  Speech.prime();
+  Speech.say(q.q.say);
+}
+
 function inMicBtn(x, y) {
   if (!activeMicQuiz()) return false;
   // Still tappable after a denial: iOS may re-prompt, or the user may have
@@ -2337,6 +2379,7 @@ function pressAt(x, y, id) {
   if (inVoice(x, y)) { cycleVoice(); AU.blip(900, 0.07, 'square', 0.22); return 'voice'; }
   if (inReset(x, y)) { tapReset(); return 'reset'; }
   if (inMenuBtn(x, y)) { returnToMenu(); return 'menu'; }
+  if (inHearBtn(x, y)) { tapHear(); return 'hear'; }
   if (inMicBtn(x, y)) { tapMic(); return 'mic'; }
 
   if (state === 'select') {                     // pick a character
@@ -3055,6 +3098,25 @@ function drawMenuBtn() {
   drawTextCentered('MENU', cx, b.y + 10, 1, P.hud, '#0a140e');
 }
 
+function drawHearButton() {
+  const q = activeMicQuiz();
+  if (!q || !Speech.ttsOK) return;
+  const b = HEAR_BTN();
+  const live = Speech.everSpoke;
+  ctx.globalAlpha = 0.82;
+  rect(b.x, b.y, b.w, b.h, '#0d1a14');
+  ctx.globalAlpha = 1;
+  const edge = live ? '#9ff0b4' : '#ffd34d';
+  rect(b.x, b.y, b.w, 1, edge); rect(b.x, b.y + b.h - 1, b.w, 1, edge);
+  rect(b.x, b.y, 1, b.h, edge); rect(b.x + b.w - 1, b.y, 1, b.h, edge);
+  const cx = b.x + b.w / 2, cy = b.y + 8;
+  rect(cx - 6, cy - 2, 3, 5, P.hud);
+  rect(cx - 3, cy - 5, 3, 11, P.hud);
+  for (let i = 0; i < 3; i++) rect(cx + 1 + i * 2, cy - 2 - i, 1, 5 + i * 2, P.hud);
+  drawTextCentered('HEAR IT', cx, b.y + b.h - 8, 1, P.hud, '#0a140e');
+  if (!live) drawTextCentered('VOICE NOT STARTED', cx, b.y + b.h + 3, 1, '#9a8a8d', '#0a140e');
+}
+
 function drawMicButton() {
   const q = activeMicQuiz();
   if (!q) return;
@@ -3378,7 +3440,7 @@ function render() {
   rect(0, 0, VW, 10, P.topShade);
   ctx.globalAlpha = 1;
 
-  if (state === 'play') { drawHUD(); drawTouchPad(); drawMicButton(); }
+  if (state === 'play') { drawHUD(); drawTouchPad(); drawHearButton(); drawMicButton(); }
   if (state === 'title') { drawTitle(tGlobal); drawMuteBtn(); drawThemeBtn(); drawCtrlBtn(); drawVoiceBtn(); drawResetBtn(); }
   if (state === 'select') { drawSelect(tGlobal); }   // heading occupies the mute slot
   if (state === 'complete') { drawHUD(); drawComplete(tGlobal); }
@@ -3419,6 +3481,7 @@ globalThis.MJD = {
   get quizzes() { return quizzes; },
   answerQuiz, solveQuiz, Speech, makeQuestion, activeMicQuiz, MIC_BTN, tapMic,
   MENU_BTN, returnToMenu, RESET_BTN, tapReset, resetProgress, titleBar,
+  HEAR_BTN, tapHear, gateButtons,
   get bestLevel() { return bestLevel; }, get best() { return best; },
   // Build the home-screen icon from the real sprite, so it matches the game.
   renderIcon(size) {
