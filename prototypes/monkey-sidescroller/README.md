@@ -92,6 +92,8 @@ unlocked — including after a game over. Your pick and your unlocks persist in
 | **Gammy** — grandma in a whale costume, hood, spout and fluke | beating level 6 |
 | **Zayde** — grandpa in a black bear costume, glasses and moustache | beating level 7 |
 | **Hellen** — five years old, brown bob and a bow | beating level 8 |
+| **Coco** — aunt in a brown bunny costume, long ears and a bobtail | beating level 9 |
+| **David** — uncle as an F1 driver, full-face helmet and race suit | beating level 10 |
 
 Add a character by adding a `SKINS` entry and one line to `UNLOCK_AT`; the
 roster order, the unlock panel and the grid layout all derive from those.
@@ -101,6 +103,7 @@ identically. A skin swaps colours and toggles features — `muzzle`, `tail`,
 `curly` / `shortHair` / `longHair`, `hat`, `crown`, `wings`, `wand`, `ball`,
 `mane`, `hood`, `spout`, `fluke`, `animalEar`, `glasses`, `moustache`, `bow`,
 `boater`, `bun`, `bowtie`, `umbrella`, `petalSkirt`, `flowerCrown`, `sparkle`,
+`bunnyEar`, `bobTail`, `helmet`,
 and `lift` for a taller build. Toby sets `quad: true` and takes a separate
 four-legged body plan that reuses the same animation parameters, so his run
 and jump timing match everyone else's.
