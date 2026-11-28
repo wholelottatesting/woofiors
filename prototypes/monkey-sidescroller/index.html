@@ -1458,7 +1458,14 @@ const Speech = {
           this.listening = false;
           AU.duck(false);
           this.lastErr = (e && e.error) ? String(e.error) : 'error';
-          if (e && (e.error === 'not-allowed' || e.error === 'service-not-allowed')) this.denied = true;
+          // Only trust a denial that happened during a real tap. Outside a
+          // gesture iOS reports not-allowed for the missing gesture, not for
+          // a refused permission, and treating that as denial is what broke
+          // the button.
+          if (this.fromGesture && e &&
+              (e.error === 'not-allowed' || e.error === 'service-not-allowed')) {
+            this.denied = true;
+          }
         };
         r.onend = () => { this.listening = false; AU.duck(false); };
         this.rec = r;
@@ -1493,8 +1500,9 @@ const Speech = {
     } catch (e) { if (onDone) onDone(); }
   },
 
-  listen(cb) {
-    if (!this.asrOK || !voiceOn || this.listening || this.denied) return false;
+  listen(cb, fromGesture) {
+    if (!this.asrOK || !voiceOn || this.listening) return false;
+    this.fromGesture = !!fromGesture;
     this.onHeard = cb;
     this.heard = '';
     try {
@@ -2040,43 +2048,23 @@ function puff(x, y, c) {
 // able to try all three without being punished for guessing.
 /* Approach → speak the question → listen. Re-ask on a miss, up to a few
    tries, then fall quiet and leave the totems as the way through. */
+/* Approach → speak the question. Deliberately does NOT start the microphone.
+   iOS only permits recognition inside a user gesture; starting it from this
+   timer reported `not-allowed`, which the code then recorded as a permanent
+   denial and used to grey out the very button that WOULD have worked. Speech
+   is now strictly tap-to-talk. */
 function updateQuizVoice(dt) {
   for (const q of quizzes) {
     if (q.solved) continue;
+    if (q.heardT > 0) q.heardT -= dt;
     const near = player.x > q.x + 10 && player.x < q.gateX + 10;
     if (!near) continue;
 
     if (!q.asked) {
       q.asked = true;
       q.tries = 0;
-      Speech.say(q.q.say, () => { q.wantListen = true; });
+      Speech.say(q.q.say);
       return;
-    }
-    if (q.listenCD > 0) q.listenCD -= dt;
-
-    // Re-arm after ANY failed attempt, including recognition errors like
-    // no-speech or network. Without this a single error left the mic dead and
-    // the child got exactly one try.
-    if (!Speech.listening && !q.wantListen && !q.micOff &&
-        q.tries > 0 && q.tries < 4 && q.listenCD <= 0) {
-      q.wantListen = true;
-    }
-
-    if (q.wantListen && !Speech.listening && !q.solved && q.tries < 4) {
-      q.wantListen = false;
-      q.tries++;
-      q.listenCD = 1.6;
-      const started = Speech.listen(words => {
-        if (q.solved) return;
-        const hit = words.some(w => q.q.accept.some(a => w === a || w.split(/\s+/).indexOf(a) >= 0));
-        if (hit) { solveQuiz(q, 'voice'); }
-        else {
-          q.heardWrong = String(words[0] || '');
-          q.heardT = 1.6;
-          if (q.tries < 4) Speech.say('Try again. ' + q.q.say, () => { q.wantListen = true; });
-        }
-      });
-      if (!started) q.micOff = true;    // no mic, no permission: totems only
     }
   }
 }
@@ -2098,7 +2086,9 @@ function activeMicQuiz() {
 const MIC_BTN = () => ({ x: Math.round(VW / 2 - 26), y: 31, w: 52, h: 26 });
 function inMicBtn(x, y) {
   if (!activeMicQuiz()) return false;
-  if (!Speech.asrOK || Speech.denied || Speech.listening) return false;
+  // Still tappable after a denial: iOS may re-prompt, or the user may have
+  // since allowed the microphone in Settings.
+  if (!Speech.asrOK || Speech.listening) return false;
   const b = MIC_BTN();
   return x >= b.x - 6 && x <= b.x + b.w + 6 && y >= b.y - 6 && y <= b.y + b.h + 8;
 }
@@ -2107,12 +2097,13 @@ function tapMic() {
   if (!q) return;
   q.tries = 0;                     // a deliberate tap earns a fresh set of tries
   q.listenCD = 1.6;
+  Speech.denied = false;           // a fresh tap deserves a fresh verdict
   Speech.listen(words => {
     if (q.solved) return;
     const hit = words.some(w => q.q.accept.some(a2 => w === a2 || w.split(/\s+/).indexOf(a2) >= 0));
     if (hit) solveQuiz(q, 'voice');
     else { q.heardWrong = String(words[0] || ''); q.heardT = 2.2; }
-  });
+  }, true);
 }
 
 function solveQuiz(q, how) {
@@ -2698,7 +2689,7 @@ function drawQuizzes() {
       const on = Speech.listening;
       let msg, col;
       if (!Speech.asrOK) { msg = 'NO MIC HERE'; col = '#ffb0bb'; }
-      else if (Speech.denied) { msg = 'MIC BLOCKED'; col = '#ffb0bb'; }
+      else if (Speech.denied) { msg = 'TAP MIC AGAIN'; col = '#ffd34d'; }
       else if (on) { msg = 'SAY IT!'; col = '#ffd34d'; }
       else if (q.heardT > 0) { msg = 'I HEARD ' + q.heardWrong.toUpperCase().slice(0, 8); col = '#ffb0bb'; }
       else { msg = 'OR JUMP ONE'; col = '#cfe9d7'; }
@@ -2973,7 +2964,7 @@ function drawMicButton() {
   if (!q) return;
   const b = MIC_BTN();
   const on = Speech.listening;
-  const dead = !Speech.asrOK || Speech.denied;
+  const dead = !Speech.asrOK;
 
   ctx.globalAlpha = 0.82;
   rect(b.x, b.y, b.w, b.h, '#0d1a14');
@@ -2993,7 +2984,7 @@ function drawMicButton() {
       rect(cx - 8 - i * 3, cy - h / 2, 2, h, '#ff8f9c');
     }
   }
-  const label = on ? 'LISTENING' : (dead ? 'NO MIC' : 'TAP TO TALK');
+  const label = on ? 'LISTENING' : (dead ? 'NO MIC' : (Speech.denied ? 'TAP AGAIN' : 'TAP TO TALK'));
   drawTextCentered(label, cx, b.y + b.h - 8, 1, on ? '#ff8f9c' : (dead ? '#9a8a8d' : P.hud), '#0a140e');
 
   // one-line diagnostic so a failure is reportable rather than invisible
