@@ -2270,6 +2270,7 @@ function pressAt(x, y, id) {
   if (inTheme(x, y)) { cycleTheme(); AU.blip(620, 0.07, 'square', 0.22); return 'theme'; }
   if (inCtrl(x, y)) { cycleControls(); AU.blip(760, 0.07, 'square', 0.22); return 'ctrl'; }
   if (inVoice(x, y)) { cycleVoice(); AU.blip(900, 0.07, 'square', 0.22); return 'voice'; }
+  if (inMenuBtn(x, y)) { returnToMenu(); return 'menu'; }
   if (inMicBtn(x, y)) { tapMic(); return 'mic'; }
 
   if (state === 'select') {                     // pick a character
@@ -2342,6 +2343,7 @@ window.addEventListener('keydown', (e) => {
   if (e.repeat) return;
   const k = e.key.toLowerCase();
   if (k === 'm') { AU.toggleMute(); return; }
+  if (k === 'escape' && state === 'play') { returnToMenu(); return; }
   const advance = () => {
     if (state === 'title') startLevel(1, false);
     else if (state === 'complete') startLevel(level + 1, true);
@@ -2930,6 +2932,42 @@ function drawTouchPad() {
   ctx.globalAlpha = 1;
 }
 
+/* Quit the round and go back to the roster. Kept small and in the top-left
+   corner, away from where thumbs rest, so it is hard to hit by accident mid-
+   jump. Checked before the movement zones so it never also moves the player. */
+const MENU_BTN = () => ({ x: 4, y: 4, w: 18, h: 16 });
+function inMenuBtn(x, y) {
+  if (state !== 'play') return false;
+  const b = MENU_BTN();
+  return x >= b.x - 3 && x <= b.x + b.w + 4 && y >= b.y - 3 && y <= b.y + b.h + 4;
+}
+function returnToMenu() {
+  Speech.stop();
+  touchZones.clear();
+  refreshMove();
+  input.jumpQueued = false;
+  pendingKeep = true;          // keep the bananas; switching hero is not a penalty
+  state = 'select';
+  AU.blip(520, 0.08, 'square', 0.2);
+}
+
+function drawMenuBtn() {
+  const b = MENU_BTN();
+  ctx.globalAlpha = 0.5;
+  rect(b.x, b.y, b.w, b.h, '#0d1a14');
+  ctx.globalAlpha = 1;
+  rect(b.x, b.y, b.w, 1, '#3f7f54'); rect(b.x, b.y + b.h - 1, b.w, 1, '#2b5c3c');
+  rect(b.x, b.y, 1, b.h, '#3f7f54'); rect(b.x + b.w - 1, b.y, 1, b.h, '#2b5c3c');
+  // back arrow
+  const cx = b.x + 9, cy = b.y + 6;
+  for (let i = 0; i < 4; i++) {
+    const h = 1 + i * 2;
+    rect(cx - 4 + i, cy - Math.floor(h / 2), 1, h, P.hud);
+  }
+  rect(cx - 1, cy - 1, 5, 2, P.hud);
+  drawTextCentered('MENU', cx, b.y + 10, 1, P.hud, '#0a140e');
+}
+
 function drawMicButton() {
   const q = activeMicQuiz();
   if (!q) return;
@@ -3005,10 +3043,11 @@ function drawMuteBtn() {
 }
 
 function drawHUD() {
+  drawMenuBtn();
   // hearts
-  for (let i = 0; i < 3; i++) drawHeart(5 + i * 9, 5, i < player.hearts);
+  for (let i = 0; i < 3; i++) drawHeart(26 + i * 9, 5, i < player.hearts);
   // banana count
-  const bx = 5, by = 14;
+  const bx = 26, by = 14;
   rect(bx + 1, by + 2, 2, 4, P.bananaDark);
   rect(bx + 2, by + 1, 4, 1, P.banana);
   rect(bx + 3, by + 2, 4, 3, P.banana);
@@ -3285,6 +3324,7 @@ globalThis.MJD = {
   get ladders() { return ladders; },
   get quizzes() { return quizzes; },
   answerQuiz, solveQuiz, Speech, makeQuestion, activeMicQuiz, MIC_BTN, tapMic,
+  MENU_BTN, returnToMenu,
   get voiceOn() { return voiceOn; }, cycleVoice,
   get platforms() { return platforms; },
   get obstacles() { return obstacles; },

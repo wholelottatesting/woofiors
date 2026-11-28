@@ -28,6 +28,13 @@ jump under the right.
 | Second quarter | Move right |
 | Right half | Jump |
 
+A small **MENU** button sits in the top-left corner during play. It abandons
+the round and returns to the hero roster for the same level; bananas are
+kept, because switching character should not be a penalty. It is checked
+ahead of the movement zones and sits away from where thumbs rest, so it
+cannot be hit mid-jump or move the player. `Escape` does the same on a
+keyboard.
+
 **`TAP`** — the original one-direction scheme.
 
 | Input | Action |
