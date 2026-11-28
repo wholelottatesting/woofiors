@@ -321,10 +321,33 @@ const AU = {
 
   // Drop the music under speech, both so the voice is clear and so the mic
   // does not hear the soundtrack.
-  ducked: false,
-  duck(on) {
-    if (this.ducked === on) return;
-    this.ducked = on;
+  ducked: false, duckT: 0,
+
+  /* Ducking is driven by a frame-ticked countdown, never by a setTimeout the
+     way it was. Previously duck(true) ran, then speak() threw, and the timer
+     that would have restored the volume was never scheduled — leaving the
+     music at 5% for the rest of the session with no way back. A countdown set
+     BEFORE the risky call always expires. */
+  duckFor(sec) {
+    this.duckT = Math.max(this.duckT, sec);
+    if (!this.ducked) { this.ducked = true; this.applyVolume(); }
+  },
+  unduck() {
+    this.duckT = 0;
+    if (this.ducked) { this.ducked = false; this.applyVolume(); }
+    this.reviveAudio();
+  },
+  tickDuck(dt) {
+    if (this.duckT <= 0) return;
+    this.duckT -= dt;
+    if (this.duckT <= 0) this.unduck();
+  },
+  // iOS speech can deactivate the WebAudio session; nudge it back afterwards.
+  // NB: not named kick() — that is the kick drum, and the duplicate key meant
+  // this silently became a call into the drum with undefined timing.
+  reviveAudio() {
+    if (!this.ac) return;
+    try { if (this.ac.state !== 'running') this.ac.resume(); } catch (e) {}
     this.applyVolume();
   },
 
@@ -336,6 +359,7 @@ const AU = {
   },
 
   toggleMute() {
+    this.unduck();                 // also a manual recovery if audio ever sticks
     this.muted = !this.muted;
     try { localStorage.setItem('mjd_mute', this.muted ? '1' : '0'); } catch (e) {}
     this.applyVolume();
@@ -1453,12 +1477,12 @@ const Speech = {
           }
           this.heard = words[0] || '';
           this.listening = false;
-          AU.duck(false);
+          AU.unduck();
           if (this.onHeard) this.onHeard(words);
         };
         r.onerror = (e) => {
           this.listening = false;
-          AU.duck(false);
+          AU.unduck();
           this.lastErr = (e && e.error) ? String(e.error) : 'error';
           // Only trust a denial that happened during a real tap. Outside a
           // gesture iOS reports not-allowed for the missing gesture, not for
@@ -1469,7 +1493,7 @@ const Speech = {
             this.denied = true;
           }
         };
-        r.onend = () => { this.listening = false; AU.duck(false); };
+        r.onend = () => { this.listening = false; AU.unduck(); };
         this.rec = r;
         this.asrOK = true;
       } catch (e) { this.asrOK = false; }
@@ -1495,11 +1519,14 @@ const Speech = {
       u.rate = 0.85;            // slow and clear for a small listener
       u.pitch = 1.15;
       u.volume = 1;
+      const dur = Math.min(8, 1 + text.length * 0.09);
+      AU.duckFor(dur);                       // bounded, set before we speak
       if (onDone) { u.onend = onDone; u.onerror = onDone; }
-      AU.duck(true);
+      const restore = () => AU.unduck();
+      u.addEventListener && u.addEventListener('end', restore);
+      u.addEventListener && u.addEventListener('error', restore);
       window.speechSynthesis.speak(u);
-      setTimeout(() => AU.duck(false), Math.min(6000, 700 + text.length * 90));
-    } catch (e) { if (onDone) onDone(); }
+    } catch (e) { AU.unduck(); if (onDone) onDone(); }
   },
 
   listen(cb, fromGesture) {
@@ -1508,7 +1535,7 @@ const Speech = {
     this.onHeard = cb;
     this.heard = '';
     try {
-      AU.duck(true);            // don't let the soundtrack talk over the child
+      AU.duckFor(10);           // don't let the soundtrack talk over the child
       this.rec.start();
       this.listening = true;
       this.everStarted = true;
@@ -1517,7 +1544,7 @@ const Speech = {
       this.listening = false;
       this.startFails++;
       this.lastErr = (e && e.name) ? String(e.name) : 'startfail';
-      AU.duck(false);
+      AU.unduck();
       return false;
     }
   },
@@ -1526,7 +1553,7 @@ const Speech = {
     if (!this.rec) return;
     try { this.rec.abort(); } catch (e) {}
     this.listening = false;
-    AU.duck(false);
+    AU.unduck();
   }
 };
 
@@ -3308,6 +3335,7 @@ function frame(now) {
   last = now;
   if (dt > 0.05) dt = 0.05;     // clamp after tab switches
   tGlobal += dt;
+  AU.tickDuck(dt);
   update(dt);
   render();
   requestAnimationFrame(frame);
