@@ -1573,11 +1573,32 @@ const Speech = {
   ttsOK: false, asrOK: false, primed: false,
   rec: null, listening: false, heard: '', denied: false, onHeard: null,
   lastErr: '', startFails: 0, everStarted: false,
-  everSpoke: false, lastTtsErr: '', sayCount: 0,
+  everSpoke: false, lastTtsErr: '', sayCount: 0, voices: [], pendingStart: false,
+
+  /* Safari can report getVoices() as empty for a while after load, and
+     speak() with no voice available does nothing at all — no error, no
+     onstart. Load the list, listen for it arriving, and name a voice
+     explicitly rather than relying on the default. */
+  loadVoices() {
+    try { this.voices = window.speechSynthesis.getVoices() || []; }
+    catch (e) { this.voices = []; }
+    return this.voices.length;
+  },
+  pickVoice() {
+    if (!this.voices.length) this.loadVoices();
+    if (!this.voices.length) return null;
+    return this.voices.find(v => /^en[-_]/i.test(v.lang) && v.localService) ||
+           this.voices.find(v => /^en[-_]/i.test(v.lang)) ||
+           this.voices[0];
+  },
 
   init() {
     this.ttsOK = typeof window.speechSynthesis !== 'undefined' &&
                  typeof window.SpeechSynthesisUtterance !== 'undefined';
+    if (this.ttsOK) {
+      this.loadVoices();
+      try { window.speechSynthesis.onvoiceschanged = () => this.loadVoices(); } catch (e) {}
+    }
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (SR) {
       try {
@@ -1628,8 +1649,18 @@ const Speech = {
     try {
       const u = new SpeechSynthesisUtterance("Let's go!");
       u.rate = 1; u.pitch = 1.2; u.volume = 1;
-      u.onstart = () => { this.everSpoke = true; };
+      const v = this.pickVoice();
+      if (v) u.voice = v;
+      try { window.speechSynthesis.resume(); } catch (e) {}
+      u.onstart = () => { this.everSpoke = true; this.pendingStart = false; this.lastTtsErr = ''; };
+      this.pendingStart = true;
       window.speechSynthesis.speak(u);
+      setTimeout(() => {
+        if (this.pendingStart && !this.everSpoke) {
+          this.pendingStart = false;
+          this.lastTtsErr = 'prime-silent v' + this.loadVoices();
+        }
+      }, 1500);
     } catch (e) { this.ttsOK = false; this.lastTtsErr = 'prime-throw'; }
   },
 
@@ -1650,8 +1681,18 @@ const Speech = {
       const restore = () => AU.unduck();
       u.addEventListener && u.addEventListener('end', restore);
       u.addEventListener && u.addEventListener('error', restore);
-      u.onstart = () => { this.everSpoke = true; };
+      const v = this.pickVoice();
+      if (v) u.voice = v;
+      try { window.speechSynthesis.resume(); } catch (e) {}   // unstick a paused queue
+      u.onstart = () => { this.everSpoke = true; this.pendingStart = false; this.lastTtsErr = ''; };
       this.sayCount++;
+      this.pendingStart = true;
+      setTimeout(() => {
+        if (this.pendingStart && !this.everSpoke) {
+          this.pendingStart = false;
+          this.lastTtsErr = 'no-onstart v' + this.loadVoices();
+        }
+      }, 1500);
       if (busy) setTimeout(() => { try { window.speechSynthesis.speak(u); } catch (e2) {} }, 60);
       else window.speechSynthesis.speak(u);
     } catch (e) {
@@ -3262,7 +3303,10 @@ function voiceDiagLines() {
   const out = [];
   if (!voiceOn) { out.push('VOICE IS SWITCHED OFF'); return out; }
   if (!Speech.ttsOK) out.push('NO SPEECH IN THIS BROWSER');
-  else if (!Speech.everSpoke) out.push('SPEAKING NOT STARTED YET');
+  else if (!Speech.everSpoke) {
+    out.push(Speech.primed ? ('VOICE SILENT - VOICES ' + Speech.voices.length)
+                           : 'TAP ONCE TO START VOICE');
+  }
   if (!Speech.asrOK) out.push('NO MIC API HERE');
   else if (ENV.inFrame) out.push('MIC BLOCKED: PAGE IN A FRAME');
   else if (Speech.denied) out.push('MIC PERMISSION REFUSED');
@@ -3634,7 +3678,7 @@ function render() {
     else drawTextCentered('TAP A BUTTON TO SEE WHAT IT DOES', VW / 2, 22, 1, '#7fa98c', '#0a140e');
     drawVoiceDiag();
   }
-  if (state === 'select') { drawSelect(tGlobal); }   // heading occupies the mute slot
+  if (state === 'select') { drawSelect(tGlobal); drawVoiceDiag(); }
   if (state === 'complete') { drawHUD(); drawComplete(tGlobal); }
   if (state === 'over') { drawHUD(); drawOver(tGlobal); }
   drawAudioStatus();
