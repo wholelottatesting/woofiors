@@ -159,6 +159,14 @@ spotting, letter sounds ("what sound does T make?"), and initial sounds
 ("what does *sun* start with?"). Level 2 is restricted to counting and letter
 spotting; later levels draw from the full set.
 
+## Updating a home-screen install
+
+A standalone web app on iOS has no address bar, and this page disables
+pull-to-refresh so the view cannot bounce mid-jump — between them there was
+no way to pick up a new build at all. An **UPDATE** button in the
+bottom-right of the title screen reloads with a cache-busting query string.
+`localStorage` is per-origin, so progress survives it.
+
 ## Saved state
 
 Everything lives in `localStorage` under `mjd_*` keys, split into two kinds:

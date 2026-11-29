@@ -2377,6 +2377,44 @@ function inCtrl(x, y) {
    leaves preferences (theme, controls, voice, mute) alone. Two taps are
    required, because a five year old will find this button. */
 const RESET_BTN = () => titleBar().reset;
+
+/* A home-screen web app has no address bar, and pull-to-refresh is disabled
+   here so the page cannot bounce mid-jump — which left no way at all to pick
+   up a new build. This button is that way. The cache-busting query defeats
+   any stale copy Safari is holding; localStorage is per-origin, so progress
+   survives the reload. */
+const RELOAD_BTN = () => ({ x: VW - 48, y: VH - 18, w: 44, h: 15 });
+function inReload(x, y) {
+  if (state !== 'title') return false;
+  const b = RELOAD_BTN();
+  return x >= b.x - 5 && x <= b.x + b.w + 4 && y >= b.y - 5 && y <= b.y + b.h + 4;
+}
+function doReload() {
+  AU.blip(680, 0.08, 'square', 0.2);
+  try {
+    const base = location.origin + location.pathname;
+    location.replace(base + '?v=' + Date.now());
+  } catch (e) {
+    location.reload();
+  }
+}
+
+function drawReloadBtn() {
+  const b = RELOAD_BTN();
+  ctx.globalAlpha = 0.5;
+  rect(b.x, b.y, b.w, b.h, '#0d1a14');
+  ctx.globalAlpha = 1;
+  rect(b.x, b.y, b.w, 1, '#3f7f54'); rect(b.x, b.y + b.h - 1, b.w, 1, '#2b5c3c');
+  rect(b.x, b.y, 1, b.h, '#3f7f54'); rect(b.x + b.w - 1, b.y, 1, b.h, '#2b5c3c');
+  const cx2 = b.x + 8, cy2 = b.y + 7;
+  for (let i = 0; i < 11; i++) {          // circular arrow
+    const ang = (i / 11) * Math.PI * 1.7 - 0.5;
+    rect(cx2 + Math.cos(ang) * 4, cy2 + Math.sin(ang) * 4, 1, 1, P.hud);
+  }
+  rect(cx2 + 2, cy2 - 5, 3, 1, P.hud);
+  rect(cx2 + 4, cy2 - 6, 1, 3, P.hud);
+  drawText('UPDATE', b.x + 15, b.y + 5, 1, P.hud, '#0a140e');
+}
 let resetArmT = 0;
 function inReset(x, y) {
   if (state !== 'title') return false;
@@ -2439,6 +2477,7 @@ function pressAt(x, y, id) {
   if (inCtrl(x, y)) { cycleControls(); AU.blip(760, 0.07, 'square', 0.22); return 'ctrl'; }
   if (inVoice(x, y)) { cycleVoice(); AU.blip(900, 0.07, 'square', 0.22); return 'voice'; }
   if (inReset(x, y)) { tapReset(); return 'reset'; }
+  if (inReload(x, y)) { doReload(); return 'reload'; }
   if (inMenuBtn(x, y)) { returnToMenu(); return 'menu'; }
   if (inHearBtn(x, y)) { tapHear(); return 'hear'; }
   if (inMicBtn(x, y)) { tapMic(); return 'mic'; }
@@ -3326,7 +3365,7 @@ function drawTitle(t) {
   const standalone = (window.navigator && window.navigator.standalone === true) ||
     (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
   if (!standalone) {
-    drawTextCentered('ADD TO HOME SCREEN FOR FULL SCREEN', cx, VH - 8, 1, '#cfe9d7', '#0a140e');
+    drawTextCentered('ADD TO HOME SCREEN', cx, VH - 8, 1, '#cfe9d7', '#0a140e');
   }
   if (VW < 260) {
     drawTextCentered('TURN PHONE SIDEWAYS FOR MORE JUNGLE', cx, 156, 1, '#cfe9d7', '#0a140e');
@@ -3502,7 +3541,7 @@ function render() {
   ctx.globalAlpha = 1;
 
   if (state === 'play') { drawHUD(); drawTouchPad(); drawHearButton(); drawMicButton(); }
-  if (state === 'title') { drawTitle(tGlobal); drawMuteBtn(); drawThemeBtn(); drawCtrlBtn(); drawVoiceBtn(); drawResetBtn(); }
+  if (state === 'title') { drawTitle(tGlobal); drawMuteBtn(); drawThemeBtn(); drawCtrlBtn(); drawVoiceBtn(); drawResetBtn(); drawReloadBtn(); }
   if (state === 'select') { drawSelect(tGlobal); }   // heading occupies the mute slot
   if (state === 'complete') { drawHUD(); drawComplete(tGlobal); }
   if (state === 'over') { drawHUD(); drawOver(tGlobal); }
@@ -3542,7 +3581,7 @@ globalThis.MJD = {
   get quizzes() { return quizzes; },
   answerQuiz, solveQuiz, Speech, makeQuestion, activeMicQuiz, MIC_BTN, tapMic,
   MENU_BTN, returnToMenu, RESET_BTN, tapReset, resetProgress, titleBar,
-  HEAR_BTN, tapHear, gateButtons,
+  HEAR_BTN, tapHear, gateButtons, RELOAD_BTN, doReload,
   get bestLevel() { return bestLevel; }, get best() { return best; },
   // Build the home-screen icon from the real sprite, so it matches the game.
   renderIcon(size) {
