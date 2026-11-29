@@ -1559,6 +1559,16 @@ let platforms = [], obstacles = [], coins = [], particles = [], floaters = [], l
 let voiceOn = true;
 try { voiceOn = localStorage.getItem('mjd_voice') !== '0'; } catch (e) {}
 
+/* A page embedded in an iframe cannot get the microphone unless the parent
+   grants it, and the prompt never appears — it is refused silently. Worth
+   knowing, because the hosted preview may well wrap this page. */
+const ENV = {
+  inFrame: (function () { try { return window.self !== window.top; } catch (e) { return true; } })(),
+  standalone: (window.navigator && window.navigator.standalone === true) ||
+    (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches),
+  secure: !!window.isSecureContext
+};
+
 const Speech = {
   ttsOK: false, asrOK: false, primed: false,
   rec: null, listening: false, heard: '', denied: false, onHeard: null,
@@ -2263,7 +2273,7 @@ function tapHear() {
 }
 
 function inMicBtn(x, y) {
-  if (!activeMicQuiz()) return false;
+  if (!activeMicQuiz() || ENV.inFrame) return false;
   // Still tappable after a denial: iOS may re-prompt, or the user may have
   // since allowed the microphone in Settings.
   if (!Speech.asrOK || Speech.listening) return false;
@@ -2459,9 +2469,11 @@ function drawReloadBtn() {
   }
   rect(cx2 + 2, cy2 - 5, 3, 1, P.hud);
   rect(cx2 + 4, cy2 - 6, 1, 3, P.hud);
-  drawText('UPDATE', b.x + 15, b.y + 5, 1, P.hud, '#0a140e');
+  drawText('RELOAD', b.x + 15, b.y + 5, 1, P.hud, '#0a140e');
 }
 let resetArmT = 0;
+let hintMsg = '', hintT = 0;
+function setHint(m) { hintMsg = m; hintT = 2.8; }
 function inReset(x, y) {
   if (state !== 'title') return false;
   const b = RESET_BTN();
@@ -2518,12 +2530,12 @@ function toLogical(clientX, clientY) {
 function pressAt(x, y, id) {
   AU.unlock();
   Speech.prime();
-  if (inMute(x, y)) { AU.toggleMute(); return 'mute'; }
-  if (inTheme(x, y)) { cycleTheme(); AU.blip(620, 0.07, 'square', 0.22); return 'theme'; }
-  if (inCtrl(x, y)) { cycleControls(); AU.blip(760, 0.07, 'square', 0.22); return 'ctrl'; }
-  if (inVoice(x, y)) { cycleVoice(); AU.blip(900, 0.07, 'square', 0.22); return 'voice'; }
-  if (inReset(x, y)) { tapReset(); return 'reset'; }
-  if (inReload(x, y)) { doReload(); return 'reload'; }
+  if (inMute(x, y)) { AU.toggleMute(); setHint('MUSIC ON OR OFF'); return 'mute'; }
+  if (inTheme(x, y)) { cycleTheme(); setHint('DAY OR NIGHT LOOK'); AU.blip(620, 0.07, 'square', 0.22); return 'theme'; }
+  if (inCtrl(x, y)) { cycleControls(); setHint('CONTROL LAYOUT'); AU.blip(760, 0.07, 'square', 0.22); return 'ctrl'; }
+  if (inVoice(x, y)) { cycleVoice(); setHint('READS PUZZLES ALOUD'); AU.blip(900, 0.07, 'square', 0.22); return 'voice'; }
+  if (inReset(x, y)) { tapReset(); setHint('ERASES SAVED PROGRESS'); return 'reset'; }
+  if (inReload(x, y)) { doReload(); setHint('LOADS NEWEST VERSION'); return 'reload'; }
   if (inMenuBtn(x, y)) { returnToMenu(); return 'menu'; }
   if (inHearBtn(x, y)) { tapHear(); return 'hear'; }
   if (inMicBtn(x, y)) { tapMic(); return 'mic'; }
@@ -2946,7 +2958,7 @@ function drawQuizzes() {
     }
 
     // ---- microphone state ----
-    if (!q.solved && q.q.mic && voiceOn) {
+    if (!q.solved && q.q.mic && voiceOn && !ENV.inFrame) {
       // Always render something, even when the mic is unavailable, so the
       // state is never a silent mystery.
       const mx = sx + 24, my = gy - 44;
@@ -3223,7 +3235,7 @@ function drawResetBtn() {
   }
   rect(cx + 3, cy - 5, 3, 1, armed ? '#ff8f9c' : P.hud);
   rect(cx + 5, cy - 6, 1, 3, armed ? '#ff8f9c' : P.hud);
-  drawText(armed ? 'SURE?' : 'RESET', b.x + 16, b.y + 6, 1,
+  drawText(armed ? 'SURE?' : 'ERASE', b.x + 16, b.y + 6, 1,
     armed ? '#ffd0d6' : P.hud, '#0a140e');
 }
 
@@ -3244,6 +3256,31 @@ function drawMenuBtn() {
   drawTextCentered('MENU', cx, b.y + 10, 1, P.hud, '#0a140e');
 }
 
+/* Reports why voice is not working, in words, on the device it is failing
+   on. Guessing at someone else's phone from here does not converge. */
+function voiceDiagLines() {
+  const out = [];
+  if (!voiceOn) { out.push('VOICE IS SWITCHED OFF'); return out; }
+  if (!Speech.ttsOK) out.push('NO SPEECH IN THIS BROWSER');
+  else if (!Speech.everSpoke) out.push('SPEAKING NOT STARTED YET');
+  if (!Speech.asrOK) out.push('NO MIC API HERE');
+  else if (ENV.inFrame) out.push('MIC BLOCKED: PAGE IN A FRAME');
+  else if (Speech.denied) out.push('MIC PERMISSION REFUSED');
+  if (!ENV.secure) out.push('NOT A SECURE PAGE');
+  if (Speech.lastTtsErr) out.push('TTS ' + Speech.lastTtsErr.toUpperCase().slice(0, 14));
+  if (Speech.lastErr) out.push('MIC ' + Speech.lastErr.toUpperCase().slice(0, 14));
+  return out;
+}
+
+function drawVoiceDiag() {
+  const lines = voiceDiagLines();
+  if (!lines.length) return;
+  const y0 = VH - 10 - lines.length * 7;
+  for (let i = 0; i < lines.length && i < 4; i++) {
+    drawTextCentered(lines[i], VW / 2, y0 + i * 7, 1, '#ffb0bb', '#2a1a10');
+  }
+}
+
 function drawHearButton() {
   const q = activeMicQuiz();
   if (!q || !Speech.ttsOK) return;
@@ -3260,7 +3297,10 @@ function drawHearButton() {
   rect(cx - 3, cy - 5, 3, 11, P.hud);
   for (let i = 0; i < 3; i++) rect(cx + 1 + i * 2, cy - 2 - i, 1, 5 + i * 2, P.hud);
   drawTextCentered('HEAR IT', cx, b.y + b.h - 8, 1, P.hud, '#0a140e');
-  if (!live) drawTextCentered('VOICE NOT STARTED', cx, b.y + b.h + 3, 1, '#9a8a8d', '#0a140e');
+  const dg = voiceDiagLines();
+  for (let i = 0; i < dg.length && i < 3; i++) {
+    drawTextCentered(dg[i], VW / 2, b.y + b.h + 3 + i * 7, 1, '#ffb0bb', '#0a140e');
+  }
 }
 
 function drawMicButton() {
@@ -3268,7 +3308,7 @@ function drawMicButton() {
   if (!q) return;
   const b = MIC_BTN();
   const on = Speech.listening;
-  const dead = !Speech.asrOK;
+  const dead = !Speech.asrOK || ENV.inFrame;
 
   ctx.globalAlpha = 0.82;
   rect(b.x, b.y, b.w, b.h, '#0d1a14');
@@ -3587,7 +3627,13 @@ function render() {
   ctx.globalAlpha = 1;
 
   if (state === 'play') { drawHUD(); drawTouchPad(); drawHearButton(); drawMicButton(); }
-  if (state === 'title') { drawTitle(tGlobal); drawMuteBtn(); drawThemeBtn(); drawCtrlBtn(); drawVoiceBtn(); drawResetBtn(); drawReloadBtn(); }
+  if (state === 'title') {
+    drawTitle(tGlobal); drawMuteBtn(); drawThemeBtn(); drawCtrlBtn();
+    drawVoiceBtn(); drawResetBtn(); drawReloadBtn();
+    if (hintT > 0) drawTextCentered(hintMsg, VW / 2, 22, 1, '#ffd34d', '#0a140e');
+    else drawTextCentered('TAP A BUTTON TO SEE WHAT IT DOES', VW / 2, 22, 1, '#7fa98c', '#0a140e');
+    drawVoiceDiag();
+  }
   if (state === 'select') { drawSelect(tGlobal); }   // heading occupies the mute slot
   if (state === 'complete') { drawHUD(); drawComplete(tGlobal); }
   if (state === 'over') { drawHUD(); drawOver(tGlobal); }
@@ -3612,6 +3658,7 @@ function frame(now) {
   tGlobal += dt;
   AU.tickDuck(dt);
   if (resetArmT > 0) resetArmT -= dt;
+  if (hintT > 0) hintT -= dt;
   update(dt);
   render();
   requestAnimationFrame(frame);
@@ -3625,7 +3672,7 @@ globalThis.MJD = {
   get input() { return input; },
   get ladders() { return ladders; },
   get quizzes() { return quizzes; },
-  answerQuiz, solveQuiz, Speech, makeQuestion, activeMicQuiz, MIC_BTN, tapMic,
+  answerQuiz, solveQuiz, Speech, ENV, voiceDiagLines, makeQuestion, activeMicQuiz, MIC_BTN, tapMic,
   MENU_BTN, returnToMenu, RESET_BTN, tapReset, resetProgress, titleBar,
   HEAR_BTN, tapHear, gateButtons, RELOAD_BTN, doReload,
   get bestLevel() { return bestLevel; }, get best() { return best; },
