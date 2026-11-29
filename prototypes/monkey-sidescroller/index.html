@@ -341,12 +341,16 @@ const AU = {
      speaking and take it back afterwards. */
   yielded: false,
   yieldForSpeech(on) {
-    if (this.yielded === on) return;
+    if (this.yielded === on) return Promise.resolve();
     this.yielded = on;
     if (on) {
       try { if (navigator.audioSession) navigator.audioSession.type = 'auto'; } catch (e) {}
       try { if (this.silentEl) this.silentEl.pause(); } catch (e) {}
-      try { if (this.ac && this.ac.state === 'running') this.ac.suspend(); } catch (e) {}
+      // suspend() is asynchronous. Speaking straight after calling it talked
+      // into a route that had not been released yet, so wait for it.
+      try {
+        if (this.ac && this.ac.state === 'running') return Promise.resolve(this.ac.suspend());
+      } catch (e) {}
     } else {
       try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}
       try {
@@ -355,6 +359,7 @@ const AU = {
       try { if (this.ac && this.ac.state !== 'running') this.ac.resume(); } catch (e) {}
       this.applyVolume();
     }
+    return Promise.resolve();
   },
 
   unduck() {
@@ -1581,6 +1586,7 @@ let platforms = [], obstacles = [], coins = [], particles = [], floaters = [], l
    sign. ASR lets them answer sound questions out loud. Recognition of child
    speech is unreliable, so the totems are ALWAYS present as a fallback: say
    it or jump it, either opens the gate. Nothing here can block progress. */
+const BUILD = 'B17';     // bump on every published change
 let voiceOn = true;
 try { voiceOn = localStorage.getItem('mjd_voice') !== '0'; } catch (e) {}
 
@@ -1678,10 +1684,11 @@ const Speech = {
       if (v) u.voice = v;
       try { window.speechSynthesis.resume(); } catch (e) {}
       AU.duckFor(2.5);
-      AU.yieldForSpeech(true);
       u.onstart = () => { this.everSpoke = true; this.pendingStart = false; this.lastTtsErr = ''; };
       this.pendingStart = true;
-      window.speechSynthesis.speak(u);
+      Promise.resolve(AU.yieldForSpeech(true))
+        .then(() => setTimeout(() => { try { window.speechSynthesis.speak(u); } catch (e2) {} }, 90))
+        .catch(() => { try { window.speechSynthesis.speak(u); } catch (e2) {} });
       setTimeout(() => {
         if (this.pendingStart && !this.everSpoke) {
           this.pendingStart = false;
@@ -1721,8 +1728,10 @@ const Speech = {
           this.lastTtsErr = 'no-onstart v' + this.loadVoices();
         }
       }, 1500);
-      if (busy) setTimeout(() => { try { window.speechSynthesis.speak(u); } catch (e2) {} }, 60);
-      else window.speechSynthesis.speak(u);
+      const go = () => { try { window.speechSynthesis.speak(u); } catch (e2) {} };
+      Promise.resolve(AU.yieldForSpeech(true))
+        .then(() => setTimeout(go, busy ? 140 : 90))
+        .catch(() => go());
     } catch (e) {
       this.lastTtsErr = (e && e.name) ? String(e.name) : 'speak-throw';
       AU.unduck();
@@ -3329,7 +3338,7 @@ function drawMenuBtn() {
 /* Reports why voice is not working, in words, on the device it is failing
    on. Guessing at someone else's phone from here does not converge. */
 function voiceDiagLines() {
-  const out = [];
+  const out = ['BUILD ' + BUILD];
   if (!voiceOn) { out.push('VOICE IS SWITCHED OFF'); return out; }
   if (!Speech.ttsOK) out.push('NO SPEECH IN THIS BROWSER');
   else if (!Speech.everSpoke) {
@@ -3704,7 +3713,7 @@ function render() {
     drawTitle(tGlobal); drawMuteBtn(); drawThemeBtn(); drawCtrlBtn();
     drawVoiceBtn(); drawResetBtn(); drawReloadBtn();
     if (hintT > 0) drawTextCentered(hintMsg, VW / 2, 22, 1, '#ffd34d', '#0a140e');
-    else drawTextCentered('TAP A BUTTON TO SEE WHAT IT DOES', VW / 2, 22, 1, '#7fa98c', '#0a140e');
+    else drawTextCentered('TAP A BUTTON TO SEE WHAT IT DOES  ' + BUILD, VW / 2, 22, 1, '#7fa98c', '#0a140e');
     drawVoiceDiag();
   }
   if (state === 'select') { drawSelect(tGlobal); drawVoiceDiag(); }
@@ -3745,7 +3754,7 @@ globalThis.MJD = {
   get input() { return input; },
   get ladders() { return ladders; },
   get quizzes() { return quizzes; },
-  answerQuiz, solveQuiz, Speech, ENV, voiceDiagLines, makeQuestion, activeMicQuiz, MIC_BTN, tapMic,
+  answerQuiz, solveQuiz, Speech, ENV, voiceDiagLines, makeQuestion, BUILD, activeMicQuiz, MIC_BTN, tapMic,
   MENU_BTN, returnToMenu, RESET_BTN, tapReset, resetProgress, titleBar,
   HEAR_BTN, tapHear, gateButtons, RELOAD_BTN, doReload,
   get bestLevel() { return bestLevel; }, get best() { return best; },
