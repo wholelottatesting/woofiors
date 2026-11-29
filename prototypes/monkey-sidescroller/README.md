@@ -86,10 +86,10 @@ unlocked — including after a game over. Your pick and your unlocks persist in
 | **Mono** — the grey stuffed monkey | default |
 | **Arthur** — five years old, dark blonde hair, red shoes | beating level 1 |
 | **Mommy** — fairy: four gauzy wings, flower crown, petal skirt, star wand | beating level 2 |
-| **Daddy** — tall, short black hair, jersey, carrying a basketball | beating level 3 |
+| **Daddy** — tall, short black hair, blue-and-gold jersey, dribbling a basketball | beating level 3 |
 | **Toby** — merle tri-colour bernedoodle | beating level 4 |
 | **Nana** — grandma as Mary Poppins: boater, bun, umbrella | beating level 5 |
-| **Gammy** — grandma in a whale costume, hood, spout and fluke | beating level 6 |
+| **Gammy** — grandma in a whale costume: whale head worn on top, spout, flippers, fluke | beating level 6 |
 | **Zayde** — grandpa in a black bear costume, glasses and moustache | beating level 7 |
 | **Hellen** — five years old, brown bob and a bow | beating level 8 |
 | **Coco** — aunt in a brown bunny costume, long ears and a bobtail | beating level 9 |

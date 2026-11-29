@@ -775,7 +775,8 @@ const SKINS = {
     leg: '#356082', legBack: '#27485f', foot: '#2b6f8f', footBack: '#1d4e66',
     ear: 7.5, earOuter: '#f7d3b0', earInner: '#dcb08c',
     muzzle: false, tail: '#4a7fa8', fluke: '#356082', patch: false, hair: null,
-    hood: '#4a7fa8', hoodHi: '#6ba0c9', spout: '#eaf6ff',
+    whaleHead: '#4a7fa8', hoodHi: '#6ba0c9', spout: '#eaf6ff',
+    flippers: true, pleats: true,
     glasses: '#4a4038',
     brow: '#5a4a40', line: '#9a6a52'
   },
@@ -915,7 +916,7 @@ function drawDog(cx, feetY, a, S, p) {
         const t = i / 6;
         const px = tx - face * t * 5, py = ty - t * 8 + wag * t;
         const r = (pass === 0 ? 3.3 : 2.4) - t * 0.6;
-        ell(px, py, r, r, pass === 0 ? O : (t > 0.55 ? S.white : S.coat));
+        ell(px, py, r, r, pass === 0 ? O : (t > 0.6 ? S.coatHi : S.coat));   // grey all the way
       }
     }
   }
@@ -983,7 +984,7 @@ function drawMonkey(cx, feetY, a, skinId) {
   const face = a.face || 1;
   cx = Math.round(cx); feetY = Math.round(feetY);
 
-  let bob = 0, legFx = 0, legFy = 0, legBx = 0, legBy = 0;
+  let bob = 0, legFx = 0, legFy = 0, legBx = 0, legBy = 0, ballBounce = 0;
   let armFx = 0, armFy = 0, armBx = 0, armBy = 0, tilt = 0, earFlap = 0;
 
   if (a.state === 'run') {
@@ -1028,9 +1029,13 @@ function drawMonkey(cx, feetY, a, skinId) {
     return;
   }
 
-  if (S.ball) {   // front arm carries the ball instead of swinging
-    armFx = 6;
-    armFy = -3 + Math.sin(a.phase) * 0.9;
+  if (S.ball) {
+    // Dribbling: the ball bounces and the hand chases it down. Frozen mid-air
+    // so he is not bouncing a ball off thin air during a jump.
+    const air = (a.state === 'jump' || a.state === 'fall');
+    ballBounce = air ? 0.75 : Math.abs(Math.sin(a.phase * 1.9));
+    armFx = 7;
+    armFy = -1 - ballBounce * 10;
   }
   if (S.wand) {   // front arm holds the wand out, clear of the head
     armFx = 7;
@@ -1071,9 +1076,11 @@ function drawMonkey(cx, feetY, a, skinId) {
       ell(tip[0], tip[1], 2.4, 2.4, S.tailTuft);
     }
     if (S.fluke) {                          // whale costume's tail fin
-      ell(tip[0], tip[1], 7, 3.4, O);
-      ell(tip[0] - face * 2, tip[1] - 1, 5.2, 2.2, S.fluke);
-      ell(tip[0] + face * 3, tip[1] - 1, 4.2, 2, S.fluke);
+      ell(tip[0], tip[1], 9, 4.2, O);
+      ell(tip[0] - face * 3, tip[1] - 2, 6.4, 2.8, S.fluke);
+      ell(tip[0] + face * 3, tip[1] - 2, 5.4, 2.4, S.fluke);
+      ell(tip[0] - face * 5, tip[1] - 3, 3, 1.4, '#5f93bd');
+      ell(tip[0] + face * 5, tip[1] - 3, 2.6, 1.2, '#5f93bd');
     }
   }
 
@@ -1164,14 +1171,26 @@ function drawMonkey(cx, feetY, a, skinId) {
     ell(bx + 2, bodyY - 5, 1.5, 1.1, S.bowtie);
     rect(bx, bodyY - 6, 1, 3, '#9c2026');
   }
-  if (S.jersey) {  // sleeveless jersey: gold trim and a number
-    rect(bx - 5, bodyY - 5, 11, 1, S.jersey);
-    rect(bx - 5, bodyY + 5, 11, 1, S.jersey);
-    rect(bx - 5 * face, bodyY - 4, 1, 9, S.jersey);
-    drawTextRaw('3', Math.round(bx - 1), Math.round(bodyY - 2), 1, '#ffffff');
+  if (S.jersey) {  // sleeveless jersey: heavy gold trim over blue
+    rect(bx - 5, bodyY - 6, 11, 2, S.jersey);       // collar
+    rect(bx - 5, bodyY + 5, 11, 2, S.jersey);       // hem
+    rect(bx - 6, bodyY - 4, 2, 10, S.jersey);       // armhole trim
+    rect(bx + 5, bodyY - 4, 2, 10, S.jersey);
+    rect(bx - 4, bodyY - 4, 1, 9, '#2a59b0');       // blue panel between
+    drawTextRaw('3', Math.round(bx - 1), Math.round(bodyY - 2), 1, S.jersey);
   }
   // shoulder shading
   ell(bx - 3.5 * face, bodyY - 2, 2.2, 3, GD);
+
+  if (S.pleats) {      // ventral grooves, the giveaway of a baleen whale
+    for (let i = -2; i <= 2; i++) rect(bx - 2.5, bodyY + i * 2 + 1, 7, 1, S.bellyDark);
+  }
+  if (S.flippers) {    // pectoral fins
+    ell(bx - 7 * face, bodyY + 4, 5, 2.6, O);
+    ell(bx - 7 * face, bodyY + 4, 4.2, 1.9, S.torsoShade);
+    ell(bx + 6 * face, bodyY + 5, 4.4, 2.3, O);
+    ell(bx + 6 * face, bodyY + 5, 3.6, 1.6, S.torso);
+  }
 
   /* ---- front leg ---- */
   limb(bx + 2 * face, hipY, bx + 2 * face + legFx * face, feetY - 1 + legFy, 6, O);
@@ -1256,11 +1275,33 @@ function drawMonkey(cx, feetY, a, skinId) {
     ell(bx + 2 * face, headY + 1.5, 6.4, 5.4, S.head);
     ell(bx + 1 * face, headY - 1, 3.4, 1.8, S.headHi);
   }
-  if (S.spout) {   // whale blowhole spout
+  /* A hood with a human face cut out of it just reads as a person in a hood.
+     The whale is worn ON TOP instead: a long snout jutting forward, a wide
+     mouth line underneath and an eye near the front, with her own face
+     visible below it. */
+  if (S.whaleHead) {
+    const wy = headY - 10;
+    ell(bx + 2 * face, wy, 12, 6.5, O);
+    ell(bx + 2 * face, wy, 11, 5.6, S.whaleHead);
+    ell(bx + 11 * face, wy + 2, 4.6, 4, O);                 // snout
+    ell(bx + 11 * face, wy + 2, 3.8, 3.2, S.whaleHead);
+    ell(bx - 4 * face, wy - 3, 5, 2.2, S.hoodHi);           // sheen
+    rect(bx - 8, wy + 4, 22, 1, '#17344a');                 // mouth line
+    rect(bx + 9, wy + 5, 6, 1, '#17344a');
+    for (let i = 0; i < 4; i++) rect(bx - 6 + i * 5, wy + 5, 2, 1, '#17344a');
+    ell(bx + 6 * face, wy - 1, 2.2, 2.2, '#f2f0e8');        // eye
+    ell(bx + 6.6 * face, wy - 1, 1.2, 1.2, '#1a1419');
+    rect(bx + 5 * face, wy - 2, 1, 1, '#ffffff');
+  }
+  if (S.spout) {   // blowhole spout, on top of the whale head
     const puffT = Math.sin(a.phase * 2) * 1.5;
-    rect(bx - 1, headY - 12, 2, 3, S.spout);
-    ell(bx - 3 + puffT, headY - 14, 2.2, 1.8, S.spout);
-    ell(bx + 3 + puffT, headY - 15, 1.8, 1.5, S.spout);
+    const sy0 = headY - (S.whaleHead ? 16 : 14);
+    rect(bx - 2, sy0, 3, 6, S.spout);
+    rect(bx - 4, sy0 - 3, 1, 4, S.spout);
+    rect(bx + 2, sy0 - 3, 1, 4, S.spout);
+    ell(bx - 5 + puffT, sy0 - 4, 2.8, 2.3, S.spout);
+    ell(bx + 4 + puffT, sy0 - 5, 2.4, 1.9, S.spout);
+    ell(bx + puffT * 0.4, sy0 - 7, 2.1, 1.8, S.spout);
   }
 
   if (S.patch) {   // sewn-on patch, Mono only
@@ -1447,8 +1488,8 @@ function drawMonkey(cx, feetY, a, skinId) {
     rect(fhX - face * 2, fhY + 6, 2, 1, '#7a6450');
   }
 
-  if (S.ball) {   // basketball tucked against the front hand
-    const bX = fhX + 3 * face, bY = fhY + 1;
+  if (S.ball) {   // basketball, mid-dribble
+    const bX = bx + 12 * face, bY = feetY - 6 - ballBounce * 19;
     ell(bX, bY, 5, 5, O);
     ell(bX, bY, 4.2, 4.2, S.ball);
     ell(bX - 1.4 * face, bY - 1.4, 1.8, 1.6, '#f09a4e');
@@ -1458,6 +1499,10 @@ function drawMonkey(cx, feetY, a, skinId) {
     rect(bX + 3, bY - 3, 1, 1, '#2a1a10');
     rect(bX - 3, bY + 3, 1, 1, '#2a1a10');
     rect(bX + 3, bY + 3, 1, 1, '#2a1a10');
+    if (ballBounce < 0.12) {                     // contact with the ground
+      rect(bX - 7, feetY - 1, 3, 1, '#c6b188');
+      rect(bX + 5, feetY - 1, 3, 1, '#c6b188');
+    }
   }
 }
 
