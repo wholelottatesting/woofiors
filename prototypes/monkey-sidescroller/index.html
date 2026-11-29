@@ -333,9 +333,34 @@ const AU = {
     this.duckT = Math.max(this.duckT, sec);
     if (!this.ducked) { this.ducked = true; this.applyVolume(); }
   },
+  /* iOS gives the audio route to one owner. This game claims it hard — a
+     looping silent <audio> element plus a live WebAudio context, both added
+     so the music survives the ring switch — and that is almost certainly
+     why AVSpeechSynthesizer accepts an utterance and never starts it: 70
+     voices available, no error, no onstart. So let go of the route while
+     speaking and take it back afterwards. */
+  yielded: false,
+  yieldForSpeech(on) {
+    if (this.yielded === on) return;
+    this.yielded = on;
+    if (on) {
+      try { if (navigator.audioSession) navigator.audioSession.type = 'auto'; } catch (e) {}
+      try { if (this.silentEl) this.silentEl.pause(); } catch (e) {}
+      try { if (this.ac && this.ac.state === 'running') this.ac.suspend(); } catch (e) {}
+    } else {
+      try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}
+      try {
+        if (this.silentEl) { const pr = this.silentEl.play(); if (pr && pr.catch) pr.catch(() => {}); }
+      } catch (e) {}
+      try { if (this.ac && this.ac.state !== 'running') this.ac.resume(); } catch (e) {}
+      this.applyVolume();
+    }
+  },
+
   unduck() {
     this.duckT = 0;
     if (this.ducked) { this.ducked = false; this.applyVolume(); }
+    this.yieldForSpeech(false);      // always restored by the self-healing timer
     this.reviveAudio();
   },
   tickDuck(dt) {
@@ -1652,6 +1677,8 @@ const Speech = {
       const v = this.pickVoice();
       if (v) u.voice = v;
       try { window.speechSynthesis.resume(); } catch (e) {}
+      AU.duckFor(2.5);
+      AU.yieldForSpeech(true);
       u.onstart = () => { this.everSpoke = true; this.pendingStart = false; this.lastTtsErr = ''; };
       this.pendingStart = true;
       window.speechSynthesis.speak(u);
@@ -1677,6 +1704,7 @@ const Speech = {
       u.volume = 1;
       const dur = Math.min(8, 1 + text.length * 0.09);
       AU.duckFor(dur);                       // bounded, set before we speak
+      AU.yieldForSpeech(true);               // let iOS give speech the output
       if (onDone) { u.onend = onDone; u.onerror = onDone; }
       const restore = () => AU.unduck();
       u.addEventListener && u.addEventListener('end', restore);
@@ -1709,6 +1737,7 @@ const Speech = {
     this.heard = '';
     try {
       AU.duckFor(10);           // don't let the soundtrack talk over the child
+      AU.yieldForSpeech(true);
       this.rec.start();
       this.listening = true;
       this.everStarted = true;
